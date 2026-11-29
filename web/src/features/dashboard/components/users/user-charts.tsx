@@ -34,11 +34,14 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useTheme } from '@/context/theme-provider'
 import { getUserQuotaDataByUsers } from '@/features/dashboard/api'
 import { processUserChartData } from '@/features/dashboard/lib/charts'
-import type { UserChartsFilters } from '@/features/dashboard/types'
+import { getDashboardTimestamps } from '@/features/dashboard/lib/filters'
+import type {
+  DashboardFilters,
+  UserChartsFilters,
+} from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
-import { formatDateTimeObject, getRollingDateRange } from '@/lib/time'
 import { VCHART_OPTION } from '@/lib/vchart'
 
 import { UserChartFilters } from './user-chart-filters'
@@ -49,6 +52,7 @@ let themeManagerPromise: Promise<
 > | null = null
 
 interface UserChartsProps {
+  dateRange: DashboardFilters
   filters: UserChartsFilters
   onFiltersChange: (filters: UserChartsFilters) => void
 }
@@ -59,14 +63,7 @@ export function UserCharts(props: UserChartsProps) {
   const metric = props.filters.metric ?? 'quota'
   const { resolvedTheme } = useTheme()
   const [themeReady, setThemeReady] = useState(false)
-  const selectedRange = props.filters.selectedRange
-  const timeRange = useMemo(() => {
-    const { start, end } = getRollingDateRange(selectedRange)
-    return {
-      start_timestamp: Math.floor(start.getTime() / 1000),
-      end_timestamp: Math.floor(end.getTime() / 1000),
-    }
-  }, [selectedRange])
+  const timeRange = getDashboardTimestamps(props.dateRange)
 
   useEffect(() => {
     let active = true
@@ -126,11 +123,6 @@ export function UserCharts(props: UserChartsProps) {
             filters={props.filters}
             onFiltersChange={props.onFiltersChange}
           />
-          <p className='text-muted-foreground text-xs tabular-nums'>
-            {formatDateTimeObject(new Date(timeRange.start_timestamp * 1000))}
-            {' – '}
-            {formatDateTimeObject(new Date(timeRange.end_timestamp * 1000))}
-          </p>
         </CardContent>
       </Card>
       {query.isLoading && (

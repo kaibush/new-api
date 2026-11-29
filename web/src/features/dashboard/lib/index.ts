@@ -17,11 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 export {
-  cleanFilters,
   buildQueryParams,
   getSavedGranularity,
   saveGranularity,
-  getDefaultDays,
+  getDashboardTimestamps,
   getSavedChartPreferences,
   saveChartPreferences,
   buildDefaultDashboardFilters,

@@ -92,16 +92,15 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
         <Label htmlFor='default-time-range'>{t('Default range')}</Label>
         <Select
           items={TIME_RANGE_PRESETS.map((option) => ({
-            value: String(option.days),
+            value: option.value,
             label: t(option.label),
           }))}
-          value={String(draft.defaultTimeRangeDays)}
-          onValueChange={(value) =>
-            setDraft((prev) => ({
-              ...prev,
-              defaultTimeRangeDays: Number(value),
-            }))
-          }
+          value={draft.defaultTimeRange}
+          onValueChange={(value) => {
+            if (value) {
+              setDraft((prev) => ({ ...prev, defaultTimeRange: value }))
+            }
+          }}
         >
           <SelectTrigger id='default-time-range'>
             <SelectValue placeholder={t('Select default range')} />
@@ -109,7 +108,7 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
           <SelectContent alignItemWithTrigger={false}>
             <SelectGroup>
               {TIME_RANGE_PRESETS.map((option) => (
-                <SelectItem key={option.days} value={String(option.days)}>
+                <SelectItem key={option.value} value={option.value}>
                   {t(option.label)}
                 </SelectItem>
               ))}

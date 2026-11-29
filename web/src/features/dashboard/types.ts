@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TimeGranularity } from '@/lib/time'
 
+import type { TIME_RANGE_PRESETS } from './constants'
+
 // ============================================================================
 // Quota & Usage Data Types
 // ============================================================================
@@ -184,9 +186,12 @@ export interface UptimeGroupResult {
 // Dashboard Filter Types
 // ============================================================================
 
+export type DashboardRangePreset = (typeof TIME_RANGE_PRESETS)[number]['value']
+
 export interface DashboardFilters {
-  start_timestamp?: Date
-  end_timestamp?: Date
+  start_timestamp: Date
+  end_timestamp: Date
+  rangePreset?: DashboardRangePreset
   time_granularity?: TimeGranularity
   username?: string
 }
@@ -198,7 +203,7 @@ export type ModelAnalyticsChartTab = 'trend' | 'proportion' | 'top'
 export interface DashboardChartPreferences {
   consumptionDistributionChart: ConsumptionDistributionChartType
   modelAnalyticsChart: ModelAnalyticsChartTab
-  defaultTimeRangeDays: number
+  defaultTimeRange: DashboardRangePreset
   defaultTimeGranularity: TimeGranularity
 }
 
@@ -209,7 +214,6 @@ export type UserUsageMetric = 'quota' | 'tokens'
 export interface UserChartsFilters {
   metric?: UserUsageMetric
   timeGranularity: TimeGranularity
-  selectedRange: number
   topUserLimit: number
 }
 

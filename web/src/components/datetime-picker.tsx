@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { ChevronDownIcon } from 'lucide-react'
 import * as React from 'react'
-import { enUS, fr, ja, ru, vi, zhCN } from 'react-day-picker/locale'
+import { enUS, fr, ja, ru, vi, zhCN, zhTW } from 'react-day-picker/locale'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -35,6 +35,8 @@ import { cn } from '@/lib/utils'
 const calendarLocales = {
   en: enUS,
   zh: zhCN,
+  zhCN,
+  zhTW,
   fr,
   ru,
   ja,
@@ -115,7 +117,7 @@ export function DateTimePicker({
   }
 
   return (
-    <div className={cn('flex gap-2', className)}>
+    <div className={cn('@container flex min-w-0 flex-wrap gap-2', className)}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           render={
@@ -124,7 +126,7 @@ export function DateTimePicker({
               aria-label={label}
               variant='outline'
               className={cn(
-                'flex-1 justify-between font-normal',
+                'flex-1 justify-between font-normal @max-xs:basis-full',
                 !date && 'text-muted-foreground'
               )}
             />
@@ -152,7 +154,7 @@ export function DateTimePicker({
         aria-label={label ? `${label} · ${t('Time')}` : t('Time')}
         value={time}
         onChange={handleTimeChange}
-        className='w-32 appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none'
+        className='w-32 appearance-none @max-xs:flex-1 [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none'
         disabled={!date}
       />
       {date && (

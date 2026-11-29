@@ -31,6 +31,8 @@ import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ThemeProvider } from '@/context/theme-provider'
+import { ModelsQuickFilter } from '@/features/dashboard/components/models/models-filter-dialog'
+import { getDashboardPresetRange } from '@/features/dashboard/lib/filters'
 import type { UserChartsFilters } from '@/features/dashboard/types'
 import { api } from '@/lib/api'
 
@@ -55,15 +57,24 @@ const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 })
 function Fixture() {
+  const [dateRange, setDateRange] = useState(() => getDashboardPresetRange('7'))
   const [filters, setFilters] = useState<UserChartsFilters>({
     timeGranularity: 'day',
-    selectedRange: 7,
     topUserLimit: 10,
   })
   return (
     <QueryClientProvider client={client}>
       <ThemeProvider>
-        <UserCharts filters={filters} onFiltersChange={setFilters} />
+        <ModelsQuickFilter
+          filters={dateRange}
+          onFiltersChange={setDateRange}
+          showUsername={false}
+        />
+        <UserCharts
+          filters={filters}
+          dateRange={dateRange}
+          onFiltersChange={setFilters}
+        />
       </ThemeProvider>
     </QueryClientProvider>
   )
@@ -113,7 +124,9 @@ it('switches metrics and responds to locale changes without fetching the same pe
   expect(within(table).getByText('1.500')).toBeVisible()
   screen.getByRole('combobox', { name: 'Usage Metric' }).focus()
   await user.keyboard('{Tab}')
-  expect(screen.getByRole('combobox', { name: 'Date Range' })).toHaveFocus()
+  expect(
+    screen.getByRole('combobox', { name: 'Time Granularity' })
+  ).toHaveFocus()
 })
 
 it('shows the empty state when the selected period has no users', async () => {
@@ -132,15 +145,15 @@ it('changes the trend granularity without changing the selected date range', asy
     screen.getByRole('combobox', { name: 'Time Granularity' }),
     'week'
   )
-  expect(screen.getByRole('combobox', { name: 'Date Range' })).toHaveValue('7')
+  expect(screen.getByRole('tab', { name: '7 Days' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
   expect(
     screen.getByRole('combobox', { name: 'Time Granularity' })
   ).toHaveValue('week')
   expect(api.get).toHaveBeenCalledTimes(1)
-  await user.selectOptions(
-    screen.getByRole('combobox', { name: 'Date Range' }),
-    '14'
-  )
+  await user.click(screen.getByRole('tab', { name: '14 Days' }))
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
   const request = vi.mocked(api.get).mock.calls[1][1]?.params
   expect(request.end_timestamp - request.start_timestamp).toBe(14 * 86400)
@@ -266,7 +279,7 @@ it('preserves long usernames and places filters in a responsive grid without hor
     'grid',
     'grid-cols-1',
     'min-[360px]:grid-cols-2',
-    'lg:grid-cols-4'
+    'lg:grid-cols-3'
   )
   expect(filters).not.toHaveClass('overflow-x-auto')
 })

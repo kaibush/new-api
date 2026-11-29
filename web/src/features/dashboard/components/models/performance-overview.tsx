@@ -82,6 +82,9 @@ export function PerformanceOverview() {
           <span className='text-xs font-semibold whitespace-nowrap'>
             {t('Performance health')}
           </span>
+          <span className='text-muted-foreground text-xs'>
+            {t('Last 24 hours')}
+          </span>
         </div>
 
         {/* Separator */}

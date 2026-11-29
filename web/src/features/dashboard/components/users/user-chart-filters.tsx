@@ -21,7 +21,6 @@ import { useTranslation } from 'react-i18next'
 
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import { TIME_RANGE_PRESETS } from '@/features/dashboard/constants'
 import { saveGranularity } from '@/features/dashboard/lib/filters'
 import type {
   UserChartsFilters,
@@ -39,7 +38,7 @@ export function UserChartFilters(props: UserChartFiltersProps) {
   const id = useId()
 
   return (
-    <FieldGroup className='grid min-w-0 grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4'>
+    <FieldGroup className='grid min-w-0 grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-3'>
       <Field className='min-w-0'>
         <FieldLabel htmlFor={`${id}-metric`}>{t('Usage Metric')}</FieldLabel>
         <NativeSelect
@@ -59,28 +58,6 @@ export function UserChartFilters(props: UserChartFiltersProps) {
           <NativeSelectOption value='tokens'>
             {t('Token Usage')}
           </NativeSelectOption>
-        </NativeSelect>
-      </Field>
-      <Field className='min-w-0'>
-        <FieldLabel htmlFor={`${id}-range`}>{t('Date Range')}</FieldLabel>
-        <NativeSelect
-          id={`${id}-range`}
-          className='w-full min-w-0'
-          value={props.filters.selectedRange}
-          onChange={(event) =>
-            props.onFiltersChange({
-              ...props.filters,
-              selectedRange: Number(event.target.value),
-            })
-          }
-        >
-          {TIME_RANGE_PRESETS.map((preset) => (
-            <NativeSelectOption key={preset.days} value={preset.days}>
-              {preset.days === 1
-                ? t('Last 24 hours')
-                : t('Last {{days}} days', { days: preset.days })}
-            </NativeSelectOption>
-          ))}
         </NativeSelect>
       </Field>
       <Field className='min-w-0'>
@@ -127,7 +104,7 @@ export function UserChartFilters(props: UserChartFiltersProps) {
       </Field>
       <p
         id={`${id}-granularity-hint`}
-        className='text-muted-foreground text-xs min-[360px]:col-span-2 lg:col-span-4'
+        className='text-muted-foreground col-span-full text-xs'
       >
         {t(
           'Granularity only changes the trend grouping. Users are ranked by their total over the selected period.'

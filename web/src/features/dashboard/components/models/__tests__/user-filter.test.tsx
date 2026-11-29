@@ -17,13 +17,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DEFAULT_DASHBOARD_CHART_PREFERENCES } from '@/features/dashboard/constants'
-import { buildQueryParams } from '@/features/dashboard/lib/filters'
+import { DASHBOARD_CHART_PREFERENCES_STORAGE_KEY } from '@/features/dashboard/constants'
+import {
+  buildDefaultDashboardFilters,
+  buildQueryParams,
+  getDashboardTimestamps,
+} from '@/features/dashboard/lib/filters'
 import type { DashboardFilters } from '@/features/dashboard/types'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
@@ -55,7 +65,6 @@ function Fixture(props: { username?: string }) {
   return (
     <QueryClientProvider client={client}>
       <ModelsFilter
-        preferences={DEFAULT_DASHBOARD_CHART_PREFERENCES}
         currentFilters={filters}
         onFilterChange={(next) => {
           setFilters(next)
@@ -292,8 +301,10 @@ describe('model analytics user filter', () => {
   })
 })
 
-function QuickFixture() {
-  const [filters, setFilters] = useState<DashboardFilters>(currentFilters)
+function QuickFixture(props: { initialFilters?: DashboardFilters }) {
+  const [filters, setFilters] = useState<DashboardFilters>(
+    props.initialFilters ?? currentFilters
+  )
   return (
     <QueryClientProvider client={client}>
       <ModelsQuickFilter
@@ -308,6 +319,86 @@ function QuickFixture() {
 }
 
 describe('visible model analytics filters', () => {
+  it('defaults to local midnight, distinct from a saved rolling 24-hour preference', () => {
+    vi.useFakeTimers()
+    try {
+      const now = new Date(2026, 10, 29, 0, 5)
+      vi.setSystemTime(now)
+      const today = buildDefaultDashboardFilters()
+      expect(today.rangePreset).toBe('today')
+      expect(today.start_timestamp).toEqual(new Date(2026, 10, 29))
+      expect(today.end_timestamp).toEqual(now)
+      localStorage.setItem(
+        DASHBOARD_CHART_PREFERENCES_STORAGE_KEY,
+        JSON.stringify({ defaultTimeRangeDays: 1 })
+      )
+      const rolling = getDashboardTimestamps(buildDefaultDashboardFilters())
+      expect(rolling.end_timestamp - rolling.start_timestamp).toBe(86400)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('edits a custom range without applying an incomplete or cancelled draft', async () => {
+    const user = userEvent.setup()
+    render(<QuickFixture />)
+    await user.click(screen.getByRole('button', { name: 'Custom' }))
+    await user.click(screen.getByRole('button', { name: 'Clear · End Time' }))
+    expect(screen.getByRole('button', { name: 'Apply Filters' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onApply).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Custom' }))
+    const endTime = screen.getByLabelText('End Time · Time')
+    fireEvent.change(endTime, { target: { value: '14:35' } })
+    await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+    const end = new Date(currentFilters.end_timestamp)
+    end.setHours(14, 35, 0, 0)
+    expect(onApply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        start_timestamp: currentFilters.start_timestamp,
+        end_timestamp: end,
+        rangePreset: undefined,
+      })
+    )
+    expect(
+      screen.queryByRole('tab', { selected: true, name: 'Last 24 hours' })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Today' }))
+    expect(screen.getByRole('tab', { name: 'Today' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+  })
+
+  it('blocks inverted times and spans above the regular-account limit', async () => {
+    useAuthStore.getState().auth.setUser({ id: 2, username: 'bob', role: 1 })
+    const user = userEvent.setup()
+    const initialFilters = {
+      start_timestamp: new Date(2026, 9, 1, 9),
+      end_timestamp: new Date(2026, 9, 31, 9),
+    }
+    render(<QuickFixture initialFilters={initialFilters} />)
+    await user.click(screen.getByRole('button', { name: 'Custom' }))
+    const apply = screen.getByRole('button', { name: 'Apply Filters' })
+    expect(apply).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('End Time · Time'), {
+      target: { value: '09:01' },
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Select a range of 30 days or less'
+    )
+    expect(apply).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Start Time' }))
+    await user.click(screen.getByRole('button', { name: /October 31.*2026/i }))
+    fireEvent.change(screen.getByLabelText('Start Time · Time'), {
+      target: { value: '10:00' },
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'End time must be after start time'
+    )
+    expect(apply).toBeDisabled()
+    expect(onApply).not.toHaveBeenCalled()
+  })
   it('selects a user without opening a filter dialog or typing a username', async () => {
     const user = userEvent.setup()
     render(<QuickFixture />)
@@ -403,26 +494,23 @@ describe('responsive quick user filtering', () => {
     expect(input).toHaveValue(longName)
   })
 
-  it('keeps desktop day presets on one line and aligns them with the username field', () => {
+  it('offers calendar today separately from rolling presets and manual selection', () => {
     render(<QuickFixture />)
     const tablist = screen.getByRole('tablist', { name: 'Quick Range' })
     expect(tablist).not.toHaveClass('grid-cols-2')
-    expect(tablist.parentElement).toHaveClass('shrink-0')
-    expect(tablist.parentElement?.parentElement).toHaveClass(
-      'md:flex-row',
-      'md:items-center'
-    )
     const presets = screen.getAllByRole('tab')
     expect(presets.map((tab) => tab.textContent)).toEqual([
-      '1 Day',
+      'Today',
+      'Last 24 hours',
       '7 Days',
       '14 Days',
       '29 Days',
     ])
     for (const preset of presets) {
-      expect(preset).toHaveClass('px-2.5', 'text-xs', 'whitespace-nowrap')
+      expect(preset).toHaveClass('whitespace-nowrap')
       expect(preset).not.toHaveClass('whitespace-normal')
     }
+    expect(screen.getByRole('button', { name: 'Custom' })).toBeVisible()
     expect(
       screen
         .getByRole('combobox', { name: 'Username' })

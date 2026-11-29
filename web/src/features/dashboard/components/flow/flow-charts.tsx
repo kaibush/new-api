@@ -67,7 +67,7 @@ import {
   buildQueryParams,
   flowNodeFilterFromSankeyDatum,
   flowSankeyDatumValue,
-  getDefaultDays,
+  getDashboardTimestamps,
   getFlowStages,
 } from '@/features/dashboard/lib'
 import {
@@ -87,7 +87,6 @@ import type {
 import { formatQuota } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
-import { computeTimeRange } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
 import { VCHART_OPTION } from '@/lib/vchart'
@@ -96,7 +95,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { FlowNodeFilterControl } from './flow-node-filter'
 
 interface FlowChartsProps {
-  filters?: DashboardFilters
+  filters: DashboardFilters
   // When false, sensitive node labels are masked in the rendered Sankey.
   sensitiveVisible?: boolean
 }
@@ -312,22 +311,10 @@ export function FlowCharts(props: FlowChartsProps) {
     })
   }
 
-  const timeRange = useMemo(
-    () =>
-      computeTimeRange(
-        getDefaultDays(props.filters?.time_granularity),
-        props.filters?.start_timestamp,
-        props.filters?.end_timestamp
-      ),
-    [
-      props.filters?.end_timestamp,
-      props.filters?.start_timestamp,
-      props.filters?.time_granularity,
-    ]
-  )
   const flowQueryParams = useMemo(
-    () => buildQueryParams(timeRange, props.filters),
-    [props.filters, timeRange]
+    () =>
+      buildQueryParams(getDashboardTimestamps(props.filters), props.filters),
+    [props.filters]
   )
 
   const {

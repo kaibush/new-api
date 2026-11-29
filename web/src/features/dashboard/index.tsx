@@ -44,9 +44,7 @@ import { OverviewDashboard } from './components/overview/overview-dashboard'
 import { DEFAULT_TIME_GRANULARITY } from './constants'
 import {
   buildDefaultDashboardFilters,
-  getDefaultDays,
   getSavedChartPreferences,
-  getSavedGranularity,
   saveChartPreferences,
 } from './lib'
 import {
@@ -206,27 +204,21 @@ export function Dashboard() {
   const [dataLoading, setDataLoading] = useState(false)
   const [chartPreferences, setChartPreferences] =
     useState<DashboardChartPreferences>(() => getSavedChartPreferences())
-  const [modelFilters, setModelFilters] = useState<DashboardFilters>(() =>
-    buildDefaultDashboardFilters(getSavedChartPreferences())
+  const [dashboardFilters, setDashboardFilters] = useState<DashboardFilters>(
+    () => buildDefaultDashboardFilters(chartPreferences)
   )
   const [userChartsFilters, setUserChartsFilters] = useState<UserChartsFilters>(
     () => {
-      const granularity = getSavedGranularity()
       return {
-        timeGranularity: granularity,
-        selectedRange: getDefaultDays(granularity),
+        timeGranularity: chartPreferences.defaultTimeGranularity,
         topUserLimit: 10,
       }
     }
   )
   const [flowSensitiveVisible, setFlowSensitiveVisible] = useState(true)
 
-  const handleFilterChange = useCallback((filters: DashboardFilters) => {
-    setModelFilters(filters)
-  }, [])
-
   const handleResetFilters = useCallback(() => {
-    setModelFilters(buildDefaultDashboardFilters(chartPreferences))
+    setDashboardFilters(buildDefaultDashboardFilters(chartPreferences))
   }, [chartPreferences])
 
   const handleDataUpdate = useCallback(
@@ -240,7 +232,7 @@ export function Dashboard() {
   const handleChartPreferencesChange = useCallback(
     (preferences: DashboardChartPreferences) => {
       setChartPreferences(preferences)
-      setModelFilters(buildDefaultDashboardFilters(preferences))
+      setDashboardFilters(buildDefaultDashboardFilters(preferences))
       saveChartPreferences(preferences)
     },
     []
@@ -274,9 +266,8 @@ export function Dashboard() {
           onPreferencesChange={handleChartPreferencesChange}
         />
         <ModelsFilter
-          preferences={chartPreferences}
-          currentFilters={modelFilters}
-          onFilterChange={handleFilterChange}
+          currentFilters={dashboardFilters}
+          onFilterChange={setDashboardFilters}
           onReset={handleResetFilters}
         />
       </>
@@ -309,9 +300,8 @@ export function Dashboard() {
           </TooltipContent>
         </Tooltip>
         <ModelsFilter
-          preferences={chartPreferences}
-          currentFilters={modelFilters}
-          onFilterChange={handleFilterChange}
+          currentFilters={dashboardFilters}
+          onFilterChange={setDashboardFilters}
           onReset={handleResetFilters}
           titleKey='Flow Filters'
           descriptionKey='Filter the traffic flow view by time range and user.'
@@ -349,16 +339,17 @@ export function Dashboard() {
               </div>
             )}
           </div>
+          <ModelsQuickFilter
+            filters={dashboardFilters}
+            onFiltersChange={setDashboardFilters}
+            showUsername={activeSection !== 'users'}
+          />
           {activeSection === 'models' && (
             <>
-              <ModelsQuickFilter
-                filters={modelFilters}
-                onFiltersChange={handleFilterChange}
-              />
               <FadeIn>
                 <Suspense fallback={<LogStatCardsFallback />}>
                   <LazyLogStatCards
-                    filters={modelFilters}
+                    filters={dashboardFilters}
                     onDataUpdate={handleDataUpdate}
                   />
                 </Suspense>
@@ -379,7 +370,8 @@ export function Dashboard() {
                       chartPreferences.consumptionDistributionChart
                     }
                     timeGranularity={
-                      modelFilters.time_granularity || DEFAULT_TIME_GRANULARITY
+                      dashboardFilters.time_granularity ||
+                      DEFAULT_TIME_GRANULARITY
                     }
                   />
                 </Suspense>
@@ -391,7 +383,8 @@ export function Dashboard() {
                     loading={dataLoading}
                     defaultChartTab={chartPreferences.modelAnalyticsChart}
                     timeGranularity={
-                      modelFilters.time_granularity || DEFAULT_TIME_GRANULARITY
+                      dashboardFilters.time_granularity ||
+                      DEFAULT_TIME_GRANULARITY
                     }
                   />
                 </Suspense>
@@ -402,6 +395,7 @@ export function Dashboard() {
             <FadeIn>
               <Suspense fallback={<ModelChartsFallback />}>
                 <LazyUserCharts
+                  dateRange={dashboardFilters}
                   filters={userChartsFilters}
                   onFiltersChange={setUserChartsFilters}
                 />
@@ -412,7 +406,7 @@ export function Dashboard() {
             <FadeIn>
               <Suspense fallback={<ModelChartsFallback />}>
                 <LazyFlowCharts
-                  filters={modelFilters}
+                  filters={dashboardFilters}
                   sensitiveVisible={flowSensitiveVisible}
                 />
               </Suspense>
