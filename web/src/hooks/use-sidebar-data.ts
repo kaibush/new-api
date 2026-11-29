@@ -45,7 +45,13 @@ import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
 import { getChatStatus } from '@/features/community/api'
+import {
+  exemptionRequest,
+  personalPath,
+  type GrantStatus,
+} from '@/features/filter-exemption/api'
 import { ticketSettingsQuery } from '@/features/tickets/api'
+import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -60,6 +66,15 @@ export function useSidebarData(): SidebarData {
   const userID = useAuthStore((s) => s.auth.user?.id)
   const isRoot = useAuthStore((s) => s.auth.user?.role === ROLE.SUPER_ADMIN)
   const tickets = useQuery({ ...ticketSettingsQuery, enabled: Boolean(userID) })
+  const showExemptions = useIsSidebarModuleVisible('/filter-exemption')
+  const exemptions = useQuery({
+    queryKey: ['filter-exemption', userID, 'status'],
+    queryFn: () =>
+      exemptionRequest<GrantStatus>('get', `${personalPath}/status`),
+    enabled: !!userID && showExemptions,
+    refetchInterval: 30000,
+    retry: false,
+  })
   const community = useQuery({
     queryKey: ['community-status'],
     queryFn: getChatStatus,
@@ -147,6 +162,16 @@ export function useSidebarData(): SidebarData {
                   title: tickets.data.name || t('Support tickets'),
                   url: '/tickets' as const,
                   icon: Tickets,
+                },
+              ]
+            : []),
+          ...(showExemptions &&
+          (exemptions.data?.available || exemptions.data?.state === 'banned')
+            ? [
+                {
+                  title: t('Temporary filter exemption'),
+                  url: '/filter-exemption' as const,
+                  icon: ShieldCheck,
                 },
               ]
             : []),

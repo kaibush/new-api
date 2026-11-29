@@ -188,6 +188,12 @@ export function SidebarModulesSection({
         title: t('Support tickets'),
         description: t('Ticket conversation'),
       },
+      filter_exemption: {
+        title: t('Temporary filter exemption'),
+        description: t(
+          'Show the application menu and accept exemption requests.'
+        ),
+      },
     },
     admin: {
       channel: {

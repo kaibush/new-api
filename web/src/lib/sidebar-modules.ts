@@ -50,6 +50,7 @@ export const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
   personal: {
     enabled: true,
     tickets: true,
+    filter_exemption: false,
     topup: true,
     personal: true,
     security: true,
@@ -115,6 +116,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   },
   '/wallet': { section: 'personal', module: 'topup' },
   '/tickets': { section: 'personal', module: 'tickets' },
+  '/filter-exemption': { section: 'personal', module: 'filter_exemption' },
   '/profile': { section: 'personal', module: 'personal' },
   '/security': { section: 'personal', module: 'security' },
   '/channels': { section: 'admin', module: 'channel' },

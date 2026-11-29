@@ -29,6 +29,7 @@ import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authenticated/chat2link'
 import { Route as AuthenticatedCheckinRouteImport } from './routes/_authenticated/checkin'
 import { Route as AuthenticatedCheckinLeaderboardRouteImport } from './routes/_authenticated/checkin-leaderboard'
+import { Route as AuthenticatedFilterExemptionRouteImport } from './routes/_authenticated/filter-exemption'
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as AuthenticatedTicketsRouteImport } from './routes/_authenticated/tickets'
 import { Route as AuthenticatedVisitAnalyticsRouteImport } from './routes/_authenticated/visit-analytics'
@@ -179,6 +180,12 @@ const AuthenticatedCheckinLeaderboardRoute =
   AuthenticatedCheckinLeaderboardRouteImport.update({
     id: '/checkin-leaderboard',
     path: '/checkin-leaderboard',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedFilterExemptionRoute =
+  AuthenticatedFilterExemptionRouteImport.update({
+    id: '/filter-exemption',
+    path: '/filter-exemption',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedSystemSettingsRouteRoute =
@@ -502,6 +509,7 @@ export interface FileRoutesByFullPath {
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/checkin': typeof AuthenticatedCheckinRoute
   '/checkin-leaderboard': typeof AuthenticatedCheckinLeaderboardRoute
+  '/filter-exemption': typeof AuthenticatedFilterExemptionRoute
   '/tickets': typeof AuthenticatedTicketsRoute
   '/visit-analytics': typeof AuthenticatedVisitAnalyticsRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -573,6 +581,7 @@ export interface FileRoutesByTo {
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/checkin': typeof AuthenticatedCheckinRoute
   '/checkin-leaderboard': typeof AuthenticatedCheckinLeaderboardRoute
+  '/filter-exemption': typeof AuthenticatedFilterExemptionRoute
   '/tickets': typeof AuthenticatedTicketsRoute
   '/visit-analytics': typeof AuthenticatedVisitAnalyticsRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -648,6 +657,7 @@ export interface FileRoutesById {
   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
   '/_authenticated/checkin': typeof AuthenticatedCheckinRoute
   '/_authenticated/checkin-leaderboard': typeof AuthenticatedCheckinLeaderboardRoute
+  '/_authenticated/filter-exemption': typeof AuthenticatedFilterExemptionRoute
   '/_authenticated/tickets': typeof AuthenticatedTicketsRoute
   '/_authenticated/visit-analytics': typeof AuthenticatedVisitAnalyticsRoute
   '/oauth/$provider': typeof OauthProviderRoute
@@ -722,6 +732,7 @@ export interface FileRouteTypes {
     | '/chat2link'
     | '/checkin'
     | '/checkin-leaderboard'
+    | '/filter-exemption'
     | '/tickets'
     | '/visit-analytics'
     | '/oauth/$provider'
@@ -793,6 +804,7 @@ export interface FileRouteTypes {
     | '/chat2link'
     | '/checkin'
     | '/checkin-leaderboard'
+    | '/filter-exemption'
     | '/tickets'
     | '/visit-analytics'
     | '/oauth/$provider'
@@ -867,6 +879,7 @@ export interface FileRouteTypes {
     | '/_authenticated/chat2link'
     | '/_authenticated/checkin'
     | '/_authenticated/checkin-leaderboard'
+    | '/_authenticated/filter-exemption'
     | '/_authenticated/tickets'
     | '/_authenticated/visit-analytics'
     | '/oauth/$provider'
@@ -1080,6 +1093,13 @@ declare module '@tanstack/react-router' {
       path: '/checkin-leaderboard'
       fullPath: '/checkin-leaderboard'
       preLoaderRoute: typeof AuthenticatedCheckinLeaderboardRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/filter-exemption': {
+      id: '/_authenticated/filter-exemption'
+      path: '/filter-exemption'
+      fullPath: '/filter-exemption'
+      preLoaderRoute: typeof AuthenticatedFilterExemptionRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/system-settings': {
@@ -1543,6 +1563,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
   AuthenticatedCheckinRoute: typeof AuthenticatedCheckinRoute
   AuthenticatedCheckinLeaderboardRoute: typeof AuthenticatedCheckinLeaderboardRoute
+  AuthenticatedFilterExemptionRoute: typeof AuthenticatedFilterExemptionRoute
   AuthenticatedTicketsRoute: typeof AuthenticatedTicketsRoute
   AuthenticatedVisitAnalyticsRoute: typeof AuthenticatedVisitAnalyticsRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
@@ -1577,6 +1598,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
   AuthenticatedCheckinRoute: AuthenticatedCheckinRoute,
   AuthenticatedCheckinLeaderboardRoute: AuthenticatedCheckinLeaderboardRoute,
+  AuthenticatedFilterExemptionRoute: AuthenticatedFilterExemptionRoute,
   AuthenticatedTicketsRoute: AuthenticatedTicketsRoute,
   AuthenticatedVisitAnalyticsRoute: AuthenticatedVisitAnalyticsRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,

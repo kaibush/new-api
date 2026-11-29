@@ -404,6 +404,8 @@ func migrateDB() error {
 		&InputAuditEvidenceTextRef{},
 		&InputAuditMatch{},
 		&InputAuditPolicyRevision{},
+		&FilterExemption{},
+		&FilterExemptionBan{},
 		&InputAuditCase{},
 		&InputAuditDecision{},
 		&InputAuditReviewJob{},

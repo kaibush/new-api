@@ -56,6 +56,10 @@ function sidebarFor(
     defaultOptions: { queries: { retry: false } },
   })
   client.setQueryData(['community-status'], { enabled: true, name: '' })
+  client.setQueryData(['filter-exemption', 1, 'status'], {
+    available: true,
+    state: 'ready',
+  })
   client.setQueryData(['status'], {
     SidebarModulesAdmin: admin ? JSON.stringify(admin) : '',
   })
@@ -109,6 +113,24 @@ describe('permission group navigation', () => {
 })
 
 describe('security sidebar visibility', () => {
+  it.each([
+    [true, true, true],
+    [false, true, false],
+    [true, false, false],
+  ] as const)(
+    'uses the site and personal switches for the exemption menu (%s, %s)',
+    (site, personal, visible) => {
+      const { result } = sidebarFor(
+        { personal: { enabled: true, filter_exemption: site } },
+        { personal: { enabled: true, filter_exemption: personal } }
+      )
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) => item.title === 'Temporary filter exemption')
+      ).toBe(visible)
+    }
+  )
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
     const { result } = sidebarFor(
       { personal: { enabled: true, personal: true, topup: true } },

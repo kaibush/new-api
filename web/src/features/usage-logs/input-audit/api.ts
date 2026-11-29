@@ -205,6 +205,13 @@ export interface InputAuditCaseDetail {
     document_hash: string
     document: InputAuditEvidenceDocument
     allowlist: InputAuditAllowlist
+    self_exemption?: {
+      id: number
+      reason: string
+      template_name: string
+      starts_at: number
+      expires_at: number
+    }
   }
   decisions: {
     id: number

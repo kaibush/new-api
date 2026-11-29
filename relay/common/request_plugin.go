@@ -31,6 +31,7 @@ type RequestPluginStep struct {
 	Stage            string `json:"stage"`
 	Action           string `json:"action"`
 	ExemptionID      string `json:"exemption_id,omitempty"`
+	ExemptionSource  string `json:"exemption_source,omitempty"`
 	ExemptionVersion int64  `json:"exemption_version,omitempty"`
 	// RuleID is the rule a rejection names.
 	RuleID     string                 `json:"rule,omitempty"`

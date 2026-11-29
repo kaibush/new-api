@@ -80,7 +80,8 @@ const (
 	// a manage/operation audit log inside the handler. When set, the admin-audit
 	// fallback in authHelper (finishAdminAudit) skips its record to avoid
 	// duplicate entries.
-	ContextKeyAuditLogged ContextKey = "audit_logged"
+	ContextKeyAuditLogged        ContextKey = "audit_logged"
+	ContextKeyQueuedInputAuditID ContextKey = "queued_input_audit_id"
 
 	// ContextKeyTokenAuditParams contains only the API token operation's safe metadata.
 	ContextKeyTokenAuditParams ContextKey = "token_audit_params"

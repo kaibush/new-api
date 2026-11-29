@@ -148,6 +148,11 @@ export function SidebarModulesCard() {
           title: t('Support tickets'),
           description: t('Ticket conversation'),
         },
+        {
+          key: 'filter_exemption',
+          title: t('Temporary filter exemption'),
+          description: t('Application history'),
+        },
       ],
     },
   ]

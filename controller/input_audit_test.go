@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,7 +87,7 @@ func TestInputAuditLongTextRetainsEndsAndHashesOmittedMiddle(t *testing.T) {
 	assert.NotEqual(t, first.ContentHash, second.ContentHash)
 }
 
-func inputAuditTestDB(t testing.TB, dialect string) *gorm.DB {
+func inputAuditTestDB(t testing.TB, dialect string, sqliteDSN ...string) *gorm.DB {
 	t.Helper()
 	var driver gorm.Dialector
 	switch dialect {
@@ -102,7 +104,11 @@ func inputAuditTestDB(t testing.TB, dialect string) *gorm.DB {
 		}
 		driver = postgres.Open(dsn)
 	default:
-		driver = sqlite.Open(":memory:")
+		if len(sqliteDSN) > 0 {
+			driver = sqlite.Open(sqliteDSN[0])
+		} else {
+			driver = sqlite.Open(":memory:")
+		}
 	}
 	db, err := gorm.Open(driver, &gorm.Config{Logger: gormlogger.Discard})
 	require.NoError(t, err)
@@ -544,7 +550,7 @@ func TestInputAuditAllowlistDatabaseMatrix(t *testing.T) {
 	})
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
-			db := inputAuditTestDB(t, dialect)
+			db := inputAuditTestDB(t, dialect, filepath.Join(t.TempDir(), "audit.db")+"?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_txlock=immediate")
 			versionQuery := "SELECT version()"
 			if dialect == "sqlite" {
 				versionQuery = "SELECT sqlite_version()"
@@ -627,6 +633,104 @@ func TestInputAuditAllowlistDatabaseMatrix(t *testing.T) {
 			dry := requestplugin.DryRun(context.Background(), requestplugin.DryRunInput{Format: "openai", Path: "/v1/chat/completions", Model: "test", User: jsplugin.TransformUser{ID: 7}, Body: []byte(`{"model":"test","messages":[{"role":"user","content":"input"}]}`)})
 			require.NotNil(t, dry.Rejected)
 			assert.Equal(t, "test.filter", dry.Rejected.Code)
+
+			t.Run("self service", func(t *testing.T) {
+				require.NoError(t, db.AutoMigrate(&model.User{}, &model.FilterExemption{}, &model.FilterExemptionBan{}))
+				user := model.User{Username: "grant-user", Group: "default", Status: common.UserStatusEnabled}
+				require.NoError(t, db.Create(&user).Error)
+				choices := filterInstanceChoices()
+				rule := model.FilterTemplate{ID: "private-template", Name: "Internal filter policy", Period: "week", Timezone: "Asia/Shanghai", Instances: []string{"filter"}, MaxCount: 2, TotalMinutes: 12, MinMinutes: 3, MaxMinutes: 9}
+				policy := model.FilterPolicy{Enabled: true, Templates: []model.FilterTemplate{rule}}
+				require.NoError(t, model.SaveFilterPolicy(db, policy, choices, 99))
+				assert.ErrorIs(t, model.SaveFilterPolicy(db, policy, choices, 99), model.ErrInputAuditConflict)
+				reason := "Temporary access for integration testing"
+				assert.ErrorIs(t, model.ApplyFilterExemption(db, user.Id, 8, reason, choices), model.ErrExemptionUnavailable)
+				require.NoError(t, db.Create(&model.Option{Key: "SidebarModulesAdmin", Value: `{"personal":{"enabled":true,"filter_exemption":true}}`}).Error)
+				assert.ErrorIs(t, model.ApplyFilterExemption(db, user.Id, 8, " short ", choices), model.ErrInvalidExemption)
+				pool, err := db.DB()
+				require.NoError(t, err)
+				pool.SetMaxOpenConns(6)
+				var group sync.WaitGroup
+				var approved atomic.Int32
+				start := make(chan struct{})
+				for range 4 {
+					group.Go(func() {
+						<-start
+						if model.ApplyFilterExemption(db, user.Id, 8, reason, choices) == nil {
+							approved.Add(1)
+						}
+					})
+				}
+				close(start)
+				group.Wait()
+				require.EqualValues(t, 1, approved.Load())
+				status, err := model.UserExemptionStatus(db, user.Id)
+				require.NoError(t, err)
+				require.Equal(t, "active", status.State)
+				assert.Equal(t, 1, status.RemainingCount)
+				assert.Equal(t, 4, status.RemainingMinutes)
+				expired, err := model.ActiveFilterExemption(db, user.Id, status.ExpiresAt)
+				require.NoError(t, err)
+				assert.Zero(t, expired.ID)
+				auditingOff := settings
+				auditingOff.Enabled = false
+				require.NoError(t, recorder.UpdateSettings(context.Background(), auditingOff))
+				unaudited, err := model.ActiveFilterExemption(db, user.Id, time.Now().Unix())
+				require.NoError(t, err)
+				assert.Zero(t, unaudited.ID)
+				require.NoError(t, recorder.UpdateSettings(context.Background(), settings))
+				ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+				ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"test","messages":[{"role":"user","content":"input"}]}`))
+				ctx.Request.Header.Set("Content-Type", "application/json")
+				common.SetContextKey(ctx, constant.ContextKeyUserId, user.Id)
+				_, _, unauditedErr := requestplugin.Ingress(ctx, types.RelayFormatOpenAI)
+				require.NotNil(t, unauditedErr)
+				ctx, _ = gin.CreateTestContext(httptest.NewRecorder())
+				ctx.Request = httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"test","messages":[{"role":"user","content":"input"}]}`))
+				ctx.Request.Header.Set("Content-Type", "application/json")
+				common.SetContextKey(ctx, constant.ContextKeyUserId, user.Id)
+				recorder.Capture(ctx, &dto.GeneralOpenAIRequest{Messages: []dto.Message{{Role: "user", Content: "input"}}})
+				steps, public, apiErr := requestplugin.Ingress(ctx, types.RelayFormatOpenAI)
+				require.Nil(t, apiErr)
+				require.Len(t, steps, 1)
+				assert.Equal(t, "self_service", steps[0].ExemptionSource)
+				assert.Empty(t, public)
+				info := &relaycommon.RelayInfo{OriginModelName: "test", RelayMode: relayconstant.RelayModeChatCompletions}
+				finish := requestplugin.Reply(ctx, types.RelayFormatOpenAI, info)
+				ctx.Writer.Header().Set("Content-Type", "application/json")
+				_, err = ctx.Writer.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"allowed"}}]}`))
+				require.NoError(t, err)
+				finish()
+				require.NotEmpty(t, info.RequestPluginSteps)
+				assert.Equal(t, "self_service", info.RequestPluginSteps[0].ExemptionSource)
+				assert.Empty(t, info.RequestPluginRecord)
+				response := httptest.NewRecorder()
+				ctx, _ = gin.CreateTestContext(response)
+				ctx.Request = httptest.NewRequest("GET", "/records?user_id=999", nil)
+				ctx.Set("id", user.Id)
+				ListExemptions(false)(ctx)
+				require.Equal(t, 200, response.Code)
+				assert.Contains(t, response.Body.String(), reason)
+				for _, private := range []string{"instances", "template", "private-template", "policy_version", "end_reason"} {
+					assert.NotContains(t, response.Body.String(), private)
+				}
+				assert.ErrorIs(t, model.EndFilterExemption(db, status.ActiveID, user.Id+1, user.Id+1, ""), model.ErrExemptionUnavailable)
+				require.NoError(t, model.EndFilterExemption(db, status.ActiveID, user.Id, user.Id, ""))
+				assert.ErrorIs(t, model.ApplyFilterExemption(db, user.Id, 8, reason, choices), model.ErrExemptionLimit)
+				require.NoError(t, model.ApplyFilterExemption(db, user.Id, 4, reason, choices))
+				require.NoError(t, model.BanFilterExemptions(db, model.FilterExemptionBan{UserID: user.Id, Reason: "review", CreatedBy: 99}))
+				grant, err := model.ActiveFilterExemption(db, user.Id, time.Now().Unix())
+				require.NoError(t, err)
+				assert.Zero(t, grant.ID)
+				status, err = model.UserExemptionStatus(db, user.Id)
+				require.NoError(t, err)
+				assert.Equal(t, "banned", status.State)
+				require.NoError(t, db.Delete(&model.FilterExemptionBan{}, user.Id).Error)
+				status, err = model.UserExemptionStatus(db, user.Id)
+				require.NoError(t, err)
+				assert.Equal(t, "exhausted", status.State)
+				assert.Zero(t, status.RemainingMinutes)
+			})
 
 			// A replacement without consent must run, despite an existing exemption.
 			_, err = jsplugin.DefaultRegistry.Register(`export const meta={apiVersion:1,key:"custom-filter",name:"Filter",version:"2.0.0",author:{name:"Test"}}; export function ingress(){return {action:"reject",code:"test.filter"}}`, jsplugin.Options{})

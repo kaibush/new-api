@@ -233,6 +233,13 @@ function InputAuditCaseReview(props: { caseID: number }) {
             document={detail.snapshot.document}
             complete={detail.complete}
           />
+          {detail.snapshot.self_exemption && (
+            <p className='break-words whitespace-pre-wrap'>
+              {t('Temporary filter exemption')}:{' '}
+              {detail.snapshot.self_exemption.template_name} ·{' '}
+              {detail.snapshot.self_exemption.reason}
+            </p>
+          )}
           {detail.snapshot.allowlist.entries?.length > 0 && (
             <p className='text-muted-foreground text-xs'>
               {t('Allowlist policy version')}:{' '}

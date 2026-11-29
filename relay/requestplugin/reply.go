@@ -119,6 +119,9 @@ func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo
 // replyTarget is one instance of a reply check and what it did over the whole
 // answer, which the steps and the record show once.
 type replyTarget struct {
+	selfGrant        string
+	selfVersion      int64
+	privateUnchecked bool
 	exemptionID      string
 	exemptionVersion int64
 	instance         *request_plugin_setting.Instance
@@ -253,6 +256,8 @@ func (r *replyCheck) markUnchecked() {
 	for _, target := range r.targets {
 		if target.action == "" {
 			target.action, target.unchecked = "unchecked", true
+			id, _ := r.plan.selfExemption(r.ctx, target.instance, target.plugin)
+			target.privateUnchecked = id != ""
 		}
 	}
 }
@@ -377,6 +382,10 @@ func (r *replyCheck) releaseAll() {
 // callTarget calls one instance's reply hook and keeps what it did for the
 // steps and the record.
 func (r *replyCheck) callTarget(target *replyTarget, outputs []jsplugin.ReplyOutput) (jsplugin.ReplyResult, error) {
+	if id, version := r.plan.selfExemption(r.ctx, target.instance, target.plugin); id != "" {
+		target.selfGrant, target.selfVersion = id, version
+		return jsplugin.ReplyResult{Action: "continue"}, nil
+	}
 	if exemption := r.plan.allowlist.Match(r.plan.userID, target.instance.ID, target.plugin.SupportsUserAllowlist(), time.Now().Unix()); exemption != nil {
 		target.action = "bypass"
 		target.exemptionID, target.exemptionVersion = exemption.ID, r.plan.allowlist.Version
@@ -449,6 +458,9 @@ func (t *replyTarget) addFinding(finding jsplugin.TransformFinding) {
 func (r *replyCheck) steps() []Step {
 	var steps []Step
 	for _, target := range r.targets {
+		if target.selfGrant != "" {
+			steps = append(steps, Step{RequestPluginStep: relaycommon.RequestPluginStep{Instance: target.instance.ID, Name: target.instance.Name, Plugin: target.instance.Plugin, Version: target.plugin.Meta.Version, Stage: StageReply, Action: "bypass", ExemptionID: target.selfGrant, ExemptionSource: "self_service", ExemptionVersion: target.selfVersion}})
+		}
 		if target.action == "" {
 			continue
 		}
@@ -475,6 +487,9 @@ func (r *replyCheck) steps() []Step {
 func (r *replyCheck) record() []relaycommon.RequestPluginRecord {
 	var record []relaycommon.RequestPluginRecord
 	for _, target := range r.targets {
+		if target.selfGrant != "" || target.privateUnchecked {
+			continue
+		}
 		entry := relaycommon.RequestPluginRecord{Plugin: target.instance.Plugin, Name: pluginName(target.plugin.Meta), Stage: StageReply, Masked: target.masked, Unchecked: target.unchecked}
 		for _, finding := range target.findings {
 			index := slices.IndexFunc(entry.Findings, func(count relaycommon.RequestPluginCount) bool { return count.Category == finding.Category })

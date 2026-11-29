@@ -258,6 +258,7 @@ func (r *InputAuditRecorder) Capture(c *gin.Context, request any) {
 	}
 	select {
 	case r.queue <- queued:
+		common.SetContextKey(c, constant.ContextKeyQueuedInputAuditID, entry.RequestId)
 		delete(r.seen, r.ring[r.next])
 		r.ring[r.next] = key
 		r.next = (r.next + 1) % len(r.ring)

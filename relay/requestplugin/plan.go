@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,10 +73,14 @@ var mediaPlaceholder = regexp.MustCompile(`\[media:\d+\]`)
 // requests. A request runs its stages one after another; a Plan is not safe
 // for concurrent use.
 type Plan struct {
-	requestID string
-	userID    int
-	allowlist request_plugin_setting.Allowlist
-	instances []request_plugin_setting.Instance
+	requestID    string
+	userID       int
+	allowlist    request_plugin_setting.Allowlist
+	selfAudited  bool
+	grantMu      sync.Mutex
+	grant        model.FilterExemption
+	grantChecked time.Time
+	instances    []request_plugin_setting.Instance
 	// plugins maps a plugin key to its loaded plugin, nil when it is missing,
 	// disabled or has no request processing part.
 	plugins map[string]*jsplugin.LoadedPlugin
@@ -117,6 +122,32 @@ func NewPlan(userIDs ...int) *Plan {
 		}
 	}
 	return plan
+}
+
+func (p *Plan) selfExemption(ctx context.Context, instance *request_plugin_setting.Instance, plugin *jsplugin.LoadedPlugin) (string, int64) {
+	if !p.selfAudited || p.userID < 1 || !plugin.SupportsUserAllowlist() || model.DB == nil {
+		return "", 0
+	}
+	recorder := service.CurrentInputAuditRecorder()
+	if recorder == nil || !recorder.Status().Settings.Enabled {
+		return "", 0
+	}
+	p.grantMu.Lock()
+	defer p.grantMu.Unlock()
+	now := time.Now()
+	if now.Sub(p.grantChecked) >= time.Second {
+		bounded, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		defer cancel()
+		grant, err := model.ActiveFilterExemption(model.DB.WithContext(bounded), p.userID, now.Unix())
+		if err != nil {
+			grant = model.FilterExemption{}
+		}
+		p.grant, p.grantChecked = grant, now
+	}
+	if p.grant.ExpiresAt > time.Now().Unix() && slices.Contains(p.grant.Instances, instance.ID) {
+		return strconv.FormatInt(p.grant.ID, 10), p.grant.PolicyVersion
+	}
+	return "", 0
 }
 
 // unloadedPlugins maps the key of each plugin the last plugin sync found
@@ -375,6 +406,13 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 			}
 		}
 		plugin := p.plugins[instance.Plugin]
+		if id, version := p.selfExemption(ctx, instance, plugin); id != "" {
+			outcome.Steps = append(outcome.Steps, Step{RequestPluginStep: relaycommon.RequestPluginStep{
+				Instance: instance.ID, Name: instance.Name, Plugin: instance.Plugin, Version: plugin.Meta.Version,
+				Stage: call.Stage, Action: "bypass", ExemptionID: id, ExemptionVersion: version, ExemptionSource: "self_service",
+			}})
+			continue
+		}
 		if exemption := p.allowlist.Match(p.userID, instance.ID, plugin.SupportsUserAllowlist(), time.Now().Unix()); exemption != nil {
 			version := ""
 			if plugin != nil {

@@ -54,6 +54,7 @@ import {
   type InputAuditAllowlistEntry,
 } from './api'
 import { AuditFeatureSurface } from './feature-surface'
+import { ExemptionLedger, ExemptionTemplates } from './self-exemption'
 
 const schema = z.object({
   user_id: z.number().int().positive().safe(),
@@ -196,10 +197,35 @@ export function InputAuditAllowlistDialog(props: {
           </Alert>
         )}
         <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-          <TabsList className='grid w-full grid-cols-2'>
+          <TabsList className='flex h-auto w-full flex-wrap'>
             <TabsTrigger value='entries'>{t('User allowlist')}</TabsTrigger>
             <TabsTrigger value='history'>{t('Allowlist history')}</TabsTrigger>
+            <TabsTrigger value='templates'>{t('Templates')}</TabsTrigger>
+            <TabsTrigger value='applications'>
+              {t('Application history')}
+            </TabsTrigger>
+            <TabsTrigger value='bans'>
+              {t('Applications suspended')}
+            </TabsTrigger>
           </TabsList>
+          <TabsContent value='templates'>
+            {tab === 'templates' && (
+              <ExemptionTemplates
+                options={(instances.data ?? [])
+                  .filter((instance) => instance.enabled)
+                  .map((instance) => ({
+                    label: instance.name,
+                    value: instance.id,
+                  }))}
+              />
+            )}
+          </TabsContent>
+          <TabsContent value='applications'>
+            {tab === 'applications' && <ExemptionLedger />}
+          </TabsContent>
+          <TabsContent value='bans'>
+            {tab === 'bans' && <ExemptionLedger bans />}
+          </TabsContent>
           <TabsContent value='entries' className='pt-3'>
             <div className='flex justify-end'>
               <Button
