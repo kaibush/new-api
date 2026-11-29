@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
@@ -13,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { UserIdentity } from '@/components/user-identity'
 import { UserSelector } from '@/components/user-selector'
 import {
   adminPath,
@@ -25,7 +27,7 @@ import {
 } from '@/features/filter-exemption/api'
 import { GrantRecords, RecordPages } from '@/features/filter-exemption/records'
 import { useExemptionLabels } from '@/features/filter-exemption/use-exemption-labels'
-import { formatNumber, formatTimestamp } from '@/lib/format'
+import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -311,6 +313,7 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
   const [applied, setApplied] = useState(filter)
   const [record, setRecord] = useState<AdminGrant>()
   const [remove, setRemove] = useState<Ban>()
+  const [banOpen, setBanOpen] = useState(false)
   const [banUser, setBanUser] = useState<number>()
   const [reason, setReason] = useState('')
   const [expiry, setExpiry] = useState('')
@@ -369,6 +372,7 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
     onSuccess: () => {
       setRecord(undefined)
       setRemove(undefined)
+      setBanOpen(false)
       setReason('')
       setBanUser(undefined)
       setExpiry('')
@@ -379,49 +383,22 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
   return (
     <section className='space-y-3'>
       {bans ? (
-        <form
-          className='grid gap-3 sm:grid-cols-2'
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (banUser && reason.trim()) change.mutate('ban')
-          }}
-        >
-          <Field>
-            <FieldLabel htmlFor='ban-user'>{t('User')}</FieldLabel>
-            <UserSelector id='ban-user' value={banUser} onChange={setBanUser} />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor='ban-expiry'>
-              {t('Until')} ({t('Optional')})
-            </FieldLabel>
-            <Input
-              id='ban-expiry'
-              type='datetime-local'
-              value={expiry}
-              onChange={(event) => setExpiry(event.target.value)}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor='ban-reason'>{t('Reason')}</FieldLabel>
-            <Textarea
-              id='ban-reason'
-              required
-              maxLength={500}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </Field>
+        <div className='flex justify-end'>
           <Button
-            className='self-end'
-            type='submit'
-            disabled={!banUser || !reason.trim() || change.isPending}
+            className='min-h-11 sm:min-h-9'
+            onClick={() => {
+              setBanUser(undefined)
+              setReason('')
+              setExpiry('')
+              setBanOpen(true)
+            }}
           >
-            {t('Suspend applications and revoke access')}
+            {t('Suspend applications')}
           </Button>
-        </form>
+        </div>
       ) : (
         <form
-          className='grid gap-2 sm:grid-cols-3'
+          className='grid gap-3 rounded-lg border p-3 sm:grid-cols-2 lg:grid-cols-3'
           onSubmit={(event) => {
             event.preventDefault()
             setPage(1)
@@ -474,9 +451,30 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
               ))}
             </NativeSelect>
           </Field>
-          <Button className='self-end' type='submit'>
-            {t('Search')}
-          </Button>
+          <div className='flex flex-wrap items-end justify-end gap-2 sm:col-span-2 lg:col-span-1'>
+            <Button
+              className='min-h-11 sm:min-h-9'
+              variant='outline'
+              type='button'
+              onClick={() => {
+                const cleared = {
+                  user_id: '',
+                  reason: '',
+                  state: '',
+                  start: '',
+                  end: '',
+                }
+                setFilter(cleared)
+                setApplied(cleared)
+                setPage(1)
+              }}
+            >
+              {t('Reset')}
+            </Button>
+            <Button className='min-h-11 sm:min-h-9' type='submit'>
+              {t('Search')}
+            </Button>
+          </div>
         </form>
       )}
       {query.isError && <ErrorState onRetry={() => void query.refetch()} />}
@@ -487,15 +485,26 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
             <EmptyState title={t('No records')} />
           )}{' '}
           {blocked.data?.items.map((row) => (
-            <div key={row.user_id} className='space-y-1 border-b py-2'>
-              <p>
-                {t('User ID')}: {formatNumber(row.user_id)} ·{' '}
-                {row.expires_at
-                  ? formatTimestamp(row.expires_at)
-                  : t('Never expires')}
-              </p>
-              <p className='break-words'>{row.reason}</p>
-              <Button variant='outline' onClick={() => setRemove(row)}>
+            <div
+              key={row.user_id}
+              className='flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-start sm:justify-between'
+            >
+              <div className='min-w-0 space-y-1'>
+                <p>
+                  {t('User')}: <UserIdentity userId={row.user_id} /> ·{' '}
+                  {row.expires_at
+                    ? formatTimestamp(row.expires_at)
+                    : t('Never expires')}
+                </p>
+                <p className='text-muted-foreground text-sm break-words'>
+                  {row.reason}
+                </p>
+              </div>
+              <Button
+                className='min-h-11 shrink-0 self-start sm:min-h-9'
+                variant='outline'
+                onClick={() => setRemove(row)}
+              >
                 {t('Resume applications')}
               </Button>
             </div>
@@ -508,7 +517,7 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
           details={(row) => (
             <>
               <p>
-                {t('User ID')}: {formatNumber(row.user_id)} ·{' '}
+                {t('User')}: <UserIdentity userId={row.user_id} /> ·{' '}
                 {row.template_name}
               </p>
               <p className='break-all'>{row.instances.join(', ')}</p>
@@ -539,6 +548,83 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
         total={query.data?.total ?? 0}
         change={setPage}
       />
+      <Dialog
+        open={banOpen}
+        onOpenChange={(open) => {
+          if (!change.isPending) setBanOpen(open)
+        }}
+        title={t('Suspend applications')}
+        description={t('Suspend applications and revoke access')}
+        fitVisualViewport
+        initialFocus={false}
+        showCloseButton={!change.isPending}
+        contentClassName='max-w-[calc(100%-1rem)] overflow-hidden sm:max-w-lg'
+        footerClassName='grid grid-cols-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex'
+        footer={
+          <>
+            <Button
+              className='min-h-11 sm:min-h-9'
+              variant='outline'
+              disabled={change.isPending}
+              onClick={() => setBanOpen(false)}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button
+              className='min-h-11 sm:min-h-9'
+              type='submit'
+              form='exemption-ban-form'
+              disabled={!banUser || !reason.trim() || change.isPending}
+            >
+              {t('Confirm')}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id='exemption-ban-form'
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (banUser && reason.trim() && !change.isPending) {
+              change.mutate('ban')
+            }
+          }}
+        >
+          <fieldset disabled={change.isPending} className='grid min-w-0 gap-4'>
+            <Field>
+              <FieldLabel htmlFor='ban-user'>{t('User')}</FieldLabel>
+              <UserSelector
+                id='ban-user'
+                disabled={change.isPending}
+                value={banUser}
+                onChange={setBanUser}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor='ban-expiry'>
+                {t('Until')} ({t('Optional')})
+              </FieldLabel>
+              <Input
+                id='ban-expiry'
+                type='datetime-local'
+                className='h-11'
+                value={expiry}
+                onChange={(event) => setExpiry(event.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor='ban-reason'>{t('Reason')}</FieldLabel>
+              <Textarea
+                id='ban-reason'
+                required
+                maxLength={500}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </Field>
+          </fieldset>
+        </form>
+      </Dialog>
       <ConfirmDialog
         open={!!record || !!remove}
         onOpenChange={(open) => {
@@ -557,6 +643,11 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
         isLoading={change.isPending}
         handleConfirm={() => change.mutate(remove ? 'unban' : 'revoke')}
       >
+        {(record || remove) && (
+          <p className='min-w-0'>
+            <UserIdentity userId={record?.user_id ?? remove?.user_id ?? 0} />
+          </p>
+        )}
         {record && (
           <Field>
             <FieldLabel htmlFor='revoke-reason'>{t('Reason')}</FieldLabel>
