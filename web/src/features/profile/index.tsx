@@ -25,27 +25,23 @@ import { Card, CardContent } from '@/components/ui/card'
 import { TicketSettingsForm } from '@/features/tickets/settings'
 import { useIsAdmin } from '@/hooks/use-admin'
 import { useStatus } from '@/hooks/use-status'
-import { useAuthStore } from '@/stores/auth-store'
 
 import { CheckinCalendarCard } from './components/checkin-calendar-card'
 import { LanguagePreferencesCard } from './components/language-preferences-card'
 import { ProfileHeader } from './components/profile-header'
 import { ProfileSettingsCard } from './components/profile-settings-card'
-import { SidebarModulesCard } from './components/sidebar-modules-card'
 import { useProfile } from './hooks'
 
 export function Profile() {
   const admin = useIsAdmin()
   const { profile, loading, refreshProfile } = useProfile()
   const { status } = useStatus()
-  const permissions = useAuthStore((s) => s.auth.user?.permissions)
 
   const checkinEnabled = status?.checkin_enabled === true
   const turnstileEnabled = !!(
     status?.turnstile_check && status?.turnstile_site_key
   )
   const turnstileSiteKey = status?.turnstile_site_key || ''
-  const canConfigureSidebar = permissions?.sidebar_settings !== false
 
   return (
     <Main>
@@ -75,7 +71,6 @@ export function Profile() {
                   turnstileEnabled={turnstileEnabled}
                   turnstileSiteKey={turnstileSiteKey}
                 />
-                {canConfigureSidebar && <SidebarModulesCard />}
                 {admin && (
                   <Card>
                     <CardContent>

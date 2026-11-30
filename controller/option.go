@@ -231,6 +231,14 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	}
+	if option.Key == setting.SidebarModulesAdminOptionKey {
+		normalized, err := setting.ValidateAndNormalizeSidebarModulesAdmin(option.Value.(string))
+		if err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
+		option.Value = normalized
+	}
 	if option.Key == "GrokIQBaseURL" {
 		if err := validateGrokIQURL(option.Value.(string)); err != nil {
 			common.ApiErrorMsg(c, err.Error())

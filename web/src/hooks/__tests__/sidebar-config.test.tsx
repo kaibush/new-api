@@ -23,13 +23,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveSidebarView } from '@/components/layout/lib/sidebar-view-registry'
 import { checkIsActive } from '@/components/layout/lib/url-utils'
+import { ROLE } from '@/lib/roles'
 import {
-  parseSidebarModulesAdmin,
-  serializeSidebarModulesAdmin,
-} from '@/features/system-settings/maintenance/config'
+  addCustomSidebarGroup,
+  createDefaultSidebarLayout,
+  moveSidebarItem,
+  parseSidebarLayout,
+  reorderSidebarGroups,
+  serializeSidebarLayout,
+  toggleSidebarItem,
+  updateSidebarGroupAlias,
+  updateSidebarItemAlias,
+} from '@/lib/sidebar-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { useSidebarConfig } from '../use-sidebar-config'
 import { useSidebarData } from '../use-sidebar-data'
 
 beforeEach(() => {
@@ -47,10 +54,9 @@ afterEach(() => {
 })
 
 function sidebarFor(
-  admin?: object,
-  user?: object,
-  canConfigure = true,
-  role = 1
+  admin?: object | string,
+  role: number = ROLE.USER,
+  legacyUserSidebar?: object
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -60,15 +66,21 @@ function sidebarFor(
     available: true,
     state: 'ready',
   })
+  let rawAdmin = ''
+  if (typeof admin === 'string') {
+    rawAdmin = admin
+  } else if (admin) {
+    rawAdmin = JSON.stringify(admin)
+  }
   client.setQueryData(['status'], {
-    SidebarModulesAdmin: admin ? JSON.stringify(admin) : '',
+    SidebarModulesAdmin: rawAdmin,
   })
   useAuthStore.getState().auth.setUser({
     id: 1,
     username: 'alice',
     role,
-    permissions: { sidebar_settings: canConfigure },
-    sidebar_modules: user ? JSON.stringify(user) : '',
+    permissions: { sidebar_settings: false },
+    sidebar_modules: legacyUserSidebar ? JSON.stringify(legacyUserSidebar) : '',
   })
   function Wrapper(props: { children: ReactNode }) {
     return (
@@ -77,26 +89,20 @@ function sidebarFor(
       </QueryClientProvider>
     )
   }
-  const result = renderHook(
-    () => useSidebarConfig(useSidebarData().navGroups),
-    { wrapper: Wrapper }
-  )
-  return result
+  return renderHook(() => useSidebarData().navGroups, { wrapper: Wrapper })
 }
 
 describe('permission group navigation', () => {
   it.each([
-    [100, true, true],
-    [10, true, false],
-    [1, true, false],
-    [100, false, false],
+    [ROLE.SUPER_ADMIN, true, true],
+    [ROLE.ADMIN, true, false],
+    [ROLE.USER, true, false],
+    [ROLE.SUPER_ADMIN, false, false],
   ] as const)(
     'role %s and user module %s: visible %s',
     (role, enabled, visible) => {
       const { result } = sidebarFor(
         { admin: { enabled: true, user: enabled } },
-        undefined,
-        true,
         role
       )
       const parent = result.current
@@ -107,34 +113,19 @@ describe('permission group navigation', () => {
           { title: 'All users', url: '/users' },
           { title: 'Permission groups', url: '/users/permission-groups' },
         ])
-      } else expect(parent).toBeUndefined()
+      } else {
+        expect(parent).toBeUndefined()
+      }
     }
   )
 })
 
-describe('security sidebar visibility', () => {
-  it.each([
-    [true, true, true],
-    [false, true, false],
-    [true, false, false],
-  ] as const)(
-    'uses the site and personal switches for the exemption menu (%s, %s)',
-    (site, personal, visible) => {
-      const { result } = sidebarFor(
-        { personal: { enabled: true, filter_exemption: site } },
-        { personal: { enabled: true, filter_exemption: personal } }
-      )
-      expect(
-        result.current
-          .flatMap((group) => group.items)
-          .some((item) => item.title === 'Temporary filter exemption')
-      ).toBe(visible)
-    }
-  )
-  it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
+describe('legacy v1 configuration compatibility and single-layer admin authority', () => {
+  it('shows Security & Access after Profile and ignores legacy user sidebar_modules overrides', () => {
     const { result } = sidebarFor(
       { personal: { enabled: true, personal: true, topup: true } },
-      { personal: { enabled: true, personal: true } }
+      ROLE.USER,
+      { personal: { enabled: true, security: false } }
     )
     expect(
       result.current
@@ -152,59 +143,44 @@ describe('security sidebar visibility', () => {
         .some((item) => item.title === 'API Keys')
     ).toBe(true)
   })
+
   it.each([
-    [{ personal: { enabled: true, security: false } }, undefined],
-    [{ personal: { enabled: false } }, { personal: { security: true } }],
-    [undefined, { personal: { enabled: true, security: false } }],
-    [undefined, { personal: { enabled: false } }],
-  ])(
-    'admin or user disablement hides Security & Access (%j, %j)',
-    (admin, user) => {
-      const { result } = sidebarFor(admin, user)
-      expect(
-        result.current
-          .flatMap((group) => group.items)
-          .some((item) => item.title === 'Security & Access')
-      ).toBe(false)
-    }
-  )
-  it('users without sidebar configuration permission retain the admin view', () => {
-    const { result } = sidebarFor(
-      undefined,
-      { personal: { security: false } },
-      false
-    )
+    [{ personal: { enabled: true, security: false } }],
+    [{ personal: { enabled: false } }],
+  ])('admin disablement hides Security & Access (%j)', (admin) => {
+    const { result } = sidebarFor(admin)
     expect(
       result.current
         .flatMap((group) => group.items)
         .some((item) => item.title === 'Security & Access')
+    ).toBe(false)
+  })
+
+  it('respects admin switch for temporary filter exemption', () => {
+    const enabled = sidebarFor({
+      personal: { enabled: true, filter_exemption: true },
+    })
+    expect(
+      enabled.result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.title === 'Temporary filter exemption')
     ).toBe(true)
-  })
-})
+    enabled.unmount()
 
-describe('audit log sidebar entry', () => {
-  it('admin settings default Audit Logs to visible and preserve its independent toggle when saved', () => {
-    const config = parseSidebarModulesAdmin(
-      '{"console":{"enabled":true,"log":true}}'
-    )
-    expect(config.console.audit).toBe(true)
-    config.console.audit = false
-    const saved = parseSidebarModulesAdmin(serializeSidebarModulesAdmin(config))
-    const { result } = sidebarFor(saved)
-    const titles = result.current
-      .flatMap((group) => group.items)
-      .map((item) => item.title)
-    expect(titles).not.toContain('Audit Logs')
-    expect(titles).toContain('Usage Logs')
+    const disabled = sidebarFor({
+      personal: { enabled: true, filter_exemption: false },
+    })
+    expect(
+      disabled.result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.title === 'Temporary filter exemption')
+    ).toBe(false)
   })
 
-  it('legacy configurations show a separate Audit Logs link immediately after Usage Logs', () => {
-    const { result } = sidebarFor(
-      { console: { enabled: true, log: true } },
-      { console: { enabled: true, log: true } }
-    )
+  it('keeps Audit Logs after Usage Logs in legacy configs and preserves independent toggle in V2', () => {
+    const legacy = sidebarFor({ console: { enabled: true, log: true } })
     const items =
-      result.current.find((group) => group.id === 'general')?.items ?? []
+      legacy.result.current.find((group) => group.id === 'console')?.items ?? []
     const usageIndex = items.findIndex((item) => item.title === 'Usage Logs')
     expect(items[usageIndex + 1]).toMatchObject({
       title: 'Audit Logs',
@@ -214,160 +190,126 @@ describe('audit log sidebar entry', () => {
       checkIsActive('/usage-logs/audit', item)
     )
     expect(selected.map((item) => item.title)).toEqual(['Audit Logs'])
-  })
+    legacy.unmount()
 
-  it.each([
-    [{ console: { enabled: true, audit: false } }, undefined],
-    [{ console: { enabled: false } }, { console: { audit: true } }],
-    [undefined, { console: { enabled: true, audit: false } }],
-    [undefined, { console: { enabled: false } }],
-  ])(
-    'admin and personal visibility rules can hide Audit Logs (%j, %j)',
-    (admin, user) => {
-      const { result } = sidebarFor(admin, user)
-      expect(
-        result.current
-          .flatMap((group) => group.items)
-          .some((item) => item.title === 'Audit Logs')
-      ).toBe(false)
-    }
-  )
-
-  it('hiding Usage Logs does not hide the independently configured Audit Logs entry', () => {
-    const { result } = sidebarFor({ console: { enabled: true, log: false } })
+    const parsed = parseSidebarLayout('{"console":{"enabled":true,"log":true}}')
+    const updated = toggleSidebarItem(parsed, 'audit_logs', false)
+    const { result } = sidebarFor(serializeSidebarLayout(updated))
     const titles = result.current
       .flatMap((group) => group.items)
       .map((item) => item.title)
-    expect(titles).not.toContain('Usage Logs')
-    expect(titles).toContain('Audit Logs')
+    expect(titles).not.toContain('Audit Logs')
+    expect(titles).toContain('Usage Logs')
   })
-})
 
-describe('channel status sidebar visibility', () => {
-  it('shows the new page for legacy configurations by default', () => {
-    const { result } = sidebarFor({ console: { enabled: true, detail: true } })
+  it('shows channel status, user activity, community, and check-in leaderboard in default layout', () => {
+    const { result } = sidebarFor('{}', ROLE.ADMIN)
+    const allItems = result.current.flatMap((group) => group.items)
     expect(
-      result.current
-        .flatMap((group) => group.items)
-        .some((item) => 'url' in item && item.url === '/channel-status')
+      allItems.some((item) => 'url' in item && item.url === '/channel-status')
     ).toBe(true)
-  })
-  it('hides the page when the administrator disables the module', () => {
-    const { result } = sidebarFor({
-      console: { enabled: true, channel_status: false },
-    })
     expect(
-      result.current
-        .flatMap((group) => group.items)
-        .some((item) => 'url' in item && item.url === '/channel-status')
-    ).toBe(false)
-  })
-})
+      allItems.some((item) => 'url' in item && item.url === '/community')
+    ).toBe(true)
+    expect(
+      allItems.some(
+        (item) => 'url' in item && item.url === '/checkin-leaderboard'
+      )
+    ).toBe(true)
 
-describe('user activity sidebar entry', () => {
-  it('legacy settings show User activity beside Users in the root admin menu', () => {
-    const { result } = sidebarFor({
-      admin: { enabled: true, user: true, setting: false },
-    })
-    const items =
+    const adminItems =
       result.current.find((group) => group.id === 'admin')?.items ?? []
-    const usersIndex = items.findIndex((item) => item.title === 'Users')
-    expect(items[usersIndex + 1]).toMatchObject({
+    const usersIndex = adminItems.findIndex((item) => item.title === 'Users')
+    expect(adminItems[usersIndex + 1]).toMatchObject({
       title: 'User activity',
       url: '/checkin',
     })
     expect(resolveSidebarView('/checkin')).toBeNull()
-    expect(
-      items
-        .filter((item) => checkIsActive('/checkin', item))
-        .map((item) => item.title)
-    ).toEqual(['User activity'])
-  })
-
-  it('saving the independent activity toggle hides its entry while keeping Users', () => {
-    const config = parseSidebarModulesAdmin(
-      '{"admin":{"enabled":true,"user":true}}'
-    )
-    expect(config.admin.checkin).toBe(true)
-    config.admin.checkin = false
-    const saved = parseSidebarModulesAdmin(serializeSidebarModulesAdmin(config))
-    const { result } = sidebarFor(saved)
-    const titles = result.current
-      .find((group) => group.id === 'admin')
-      ?.items.map((item) => item.title)
-    expect(titles).not.toContain('User activity')
-    expect(titles).toContain('Users')
   })
 })
 
-describe('community sidebar visibility', () => {
-  it('shows community for legacy configurations and preserves its display toggle when saving', () => {
-    const config = parseSidebarModulesAdmin('{}')
-    const { result, unmount } = sidebarFor(config)
-    expect(
-      result.current
-        .flatMap((group) => group.items)
-        .some((item) => 'url' in item && item.url === '/community')
-    ).toBe(true)
-    unmount()
-    config.chat.community = false
-    const saved = parseSidebarModulesAdmin(
-      serializeSidebarModulesAdmin(config, '/community')
-    )
-    const hidden = sidebarFor(saved)
-    expect(
-      hidden.result.current
-        .flatMap((group) => group.items)
-        .some((item) => 'url' in item && item.url === '/community')
-    ).toBe(false)
-    expect(
-      hidden.result.current
-        .flatMap((group) => group.items)
-        .some((item) => 'url' in item && item.url === '/playground')
-    ).toBe(true)
-  })
-  it('honors the chat section and personal community switches', () => {
-    const { result, unmount } = sidebarFor({ chat: { enabled: false } })
-    expect(result.current.some((group) => group.id === 'chat')).toBe(false)
-    unmount()
-    const narrowed = sidebarFor(undefined, { chat: { community: false } })
-    expect(
-      narrowed.result.current
-        .flatMap((group) => group.items)
-        .some((item) => 'url' in item && item.url === '/community')
-    ).toBe(false)
-  })
-})
+describe('v2 low-code layout ordering, cross-group moves, and aliases', () => {
+  it('applies custom group order, cross-group moves, display aliases, and role filtering', () => {
+    let layout = createDefaultSidebarLayout()
+    const created = addCustomSidebarGroup(layout, 'AI Workspace')
+    layout = created.layout
+    const customGroupId = created.groupId
+    expect(customGroupId).toBeTruthy()
+    if (!customGroupId) throw new Error('Expected custom group id')
 
-describe('check-in leaderboard sidebar entry', () => {
-  it('shows the leaderboard to regular users and saves its independent visibility setting', () => {
-    const config = parseSidebarModulesAdmin('{}')
-    const { result, unmount } = sidebarFor(config)
-    expect(
-      result.current.find((group) => group.id === 'personal')?.items
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          title: 'Check-in leaderboard',
-          url: '/checkin-leaderboard',
-        }),
-      ])
-    )
-    unmount()
-    config.personal.checkin_leaderboard = false
-    const saved = parseSidebarModulesAdmin(serializeSidebarModulesAdmin(config))
-    const hidden = sidebarFor(saved, {
-      personal: { checkin_leaderboard: true },
+    // Move a regular user item and a super-admin item into the custom group
+    layout = moveSidebarItem(layout, 'playground', customGroupId)
+    layout = moveSidebarItem(layout, 'system_info', customGroupId)
+    // Put custom group first
+    layout = reorderSidebarGroups(layout, layout.groups.length - 1, 0)
+    // Define aliases for both group and items
+    layout = updateSidebarItemAlias(layout, 'playground', 'Model Lab')
+    layout = updateSidebarGroupAlias(layout, 'console', 'Operations')
+
+    const serialized = serializeSidebarLayout(layout)
+
+    // Regular user sees custom group first with aliased Playground, but NOT Super Admin's System Info
+    const userView = sidebarFor(serialized, ROLE.USER)
+    expect(userView.result.current[0]).toMatchObject({
+      id: customGroupId,
+      title: 'AI Workspace',
     })
+    expect(userView.result.current[0].items.map((i) => i.title)).toEqual([
+      'Model Lab',
+    ])
     expect(
-      hidden.result.current
-        .flatMap((group) => group.items)
-        .map((item) => item.title)
-    ).not.toContain('Check-in leaderboard')
+      userView.result.current.find((g) => g.id === 'console')?.title
+    ).toBe('Operations')
+    userView.unmount()
+
+    // Super Admin sees both Model Lab and System Info in the custom group
+    const rootView = sidebarFor(serialized, ROLE.SUPER_ADMIN)
+    expect(rootView.result.current[0].items.map((i) => i.title)).toEqual([
+      'Model Lab',
+      'System Info',
+    ])
+  })
+
+  it('hides custom groups containing only admin items when viewed by regular users', () => {
+    let layout = createDefaultSidebarLayout()
+    const created = addCustomSidebarGroup(layout, 'Ops Only')
+    layout = created.layout
+    const customGroupId = created.groupId
+    expect(customGroupId).toBeTruthy()
+    if (!customGroupId) throw new Error('Expected custom group id')
+    layout = moveSidebarItem(layout, 'channels', customGroupId)
+
+    const serialized = serializeSidebarLayout(layout)
+    const userView = sidebarFor(serialized, ROLE.USER)
     expect(
-      hidden.result.current
-        .flatMap((group) => group.items)
-        .map((item) => item.title)
-    ).toContain('Wallet')
+      userView.result.current.some((g) => g.id === created.groupId)
+    ).toBe(false)
+    userView.unmount()
+
+    const adminView = sidebarFor(serialized, ROLE.ADMIN)
+    expect(
+      adminView.result.current.find((g) => g.id === created.groupId)?.items.map(
+        (i) => i.title
+      )
+    ).toEqual(['Channels'])
+  })
+
+  it('reconciles newly added built-in entries missing from an older V2 payload', () => {
+    const partialV2 = JSON.stringify({
+      version: 2,
+      default_page: '/dashboard/overview',
+      groups: [
+        {
+          id: 'chat',
+          enabled: true,
+          items: [{ id: 'playground', enabled: true }],
+        },
+      ],
+    })
+    const parsed = parseSidebarLayout(partialV2)
+    const allIds = parsed.groups.flatMap((g) => g.items.map((i) => i.id))
+    expect(allIds).toContain('playground')
+    expect(allIds).toContain('overview')
+    expect(allIds).toContain('system_settings')
   })
 })

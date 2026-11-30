@@ -23,7 +23,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -39,10 +39,7 @@ import { Route as ConsoleRoute } from '@/routes/_authenticated/dashboard/index'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
-import {
-  parseSidebarModulesAdmin,
-  serializeSidebarModulesAdmin,
-} from '../config'
+import { parseSidebarLayout, serializeSidebarLayout } from '../config'
 import { SidebarModulesSection } from '../sidebar-modules-section'
 
 let client: QueryClient
@@ -69,27 +66,27 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderSettings(enabled: boolean) {
-  client.setQueryData(['status'], { SidebarModulesAdmin: '{}' })
-  client.setQueryData(['community-status'], { enabled, name: '' })
-  const config = parseSidebarModulesAdmin('')
+function renderSettings(communityEnabled: boolean, raw = '') {
+  client.setQueryData(['status'], { SidebarModulesAdmin: raw || '{}' })
+  client.setQueryData(['community-status'], {
+    enabled: communityEnabled,
+    name: '',
+  })
+  const layout = parseSidebarLayout(raw)
   render(
     <QueryClientProvider client={client}>
       <SettingsPageProvider actionsContainer={actions}>
         <SidebarModulesSection
-          config={config}
-          initialSerialized={serializeSidebarModulesAdmin(
-            config,
-            '/dashboard/overview'
-          )}
-          defaultPage='/dashboard/overview'
+          layout={layout}
+          initialSerialized={serializeSidebarLayout(layout)}
         />
       </SettingsPageProvider>
     </QueryClientProvider>
   )
 }
 
-it('saves community as the default console destination together with sidebar visibility', async () => {
+it('saves community as the default console destination together with v2 layout', async () => {
+  const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
@@ -101,17 +98,20 @@ it('saves community as the default console destination together with sidebar vis
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
   const request = put.mock.calls[0][1] as { key: string; value: string }
   expect(request.key).toBe('SidebarModulesAdmin')
-  expect(JSON.parse(request.value)).toMatchObject({
+  const saved = JSON.parse(request.value)
+  expect(saved).toMatchObject({
+    version: 2,
     default_page: '/community',
-    chat: { community: true },
   })
   expect(resolveConsoleLanding(request.value, { role: ROLE.USER }, true)).toBe(
     '/community'
   )
-  expect(client.getQueryState(['status'])?.isInvalidated).toBe(true)
+  await waitFor(() =>
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['status'] })
+  )
 })
 
-it('disables community as a destination when its feature or sidebar entry is off', async () => {
+it('disables community as a destination when off and restores default layout via confirmation dialog', async () => {
   const user = userEvent.setup()
   renderSettings(false)
   expect(screen.getByRole('option', { name: 'Community chat' })).toBeDisabled()
@@ -121,11 +121,91 @@ it('disables community as a destination when its feature or sidebar entry is off
   )
   await user.click(screen.getByRole('switch', { name: 'Community chat' }))
   expect(screen.getByRole('option', { name: 'Community chat' })).toBeDisabled()
+
   await user.click(screen.getByRole('button', { name: 'Reset to default' }))
+  const dialog = await screen.findByRole('alertdialog')
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Reset to default' })
+  )
   expect(screen.getByRole('switch', { name: 'Community chat' })).toBeChecked()
   expect(
     screen.getByRole('combobox', { name: 'Default console page' })
   ).toHaveValue('/dashboard/overview')
+})
+
+it('supports custom group creation, cross-group item move, menu alias live preview, and undo/redo', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  renderSettings(true)
+
+  // Add a custom group
+  const newGroupInput = screen.getByLabelText('Add custom group')
+  await user.type(newGroupInput, 'AI Studio')
+  await user.click(screen.getByRole('button', { name: 'Add group' }))
+  expect(screen.getByTestId('sidebar-group-card-custom_1')).toBeInTheDocument()
+
+  // Select Playground item and set alias + move to custom group
+  await user.click(
+    within(screen.getByTestId('sidebar-item-row-playground')).getByRole(
+      'button',
+      { name: 'Edit Playground' }
+    )
+  )
+  const aliasInput = screen.getByLabelText('Menu display alias')
+  await user.clear(aliasInput)
+  await user.type(aliasInput, 'Model Lab')
+
+  const targetGroupSelect = screen.getByLabelText('Target group')
+  await user.selectOptions(targetGroupSelect, 'custom_1')
+
+  // Verify item moved to custom group and live preview shows the alias
+  expect(
+    within(screen.getByTestId('sidebar-group-card-custom_1')).getByTestId(
+      'sidebar-item-row-playground'
+    )
+  ).toBeInTheDocument()
+  expect(screen.getAllByText('Model Lab').length).toBeGreaterThanOrEqual(2)
+
+  // Undo moves it back out of custom group; Redo restores it
+  await user.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(
+    within(screen.getByTestId('sidebar-group-card-custom_1')).queryByTestId(
+      'sidebar-item-row-playground'
+    )
+  ).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Redo' }))
+  expect(
+    within(screen.getByTestId('sidebar-group-card-custom_1')).getByTestId(
+      'sidebar-item-row-playground'
+    )
+  ).toBeInTheDocument()
+
+  // System Settings remains locked on
+  expect(
+    screen.getByRole('switch', { name: 'System Settings' })
+  ).toHaveAttribute('aria-disabled', 'true')
+
+  // Save persists V2 JSON with custom group + moved item + alias
+  await user.click(screen.getByRole('button', { name: 'Save sidebar modules' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const saved = JSON.parse(
+    (put.mock.calls[0][1] as { value: string }).value
+  ) as {
+    version: number
+    groups: {
+      id: string
+      alias?: string
+      items: { id: string; alias?: string }[]
+    }[]
+  }
+  const customGroup = saved.groups.find((g) => g.id === 'custom_1')
+  expect(customGroup).toMatchObject({
+    id: 'custom_1',
+    alias: 'AI Studio',
+    items: [{ id: 'playground', alias: 'Model Lab' }],
+  })
 })
 
 it('retains the selected destination when saving fails', async () => {
@@ -167,7 +247,7 @@ it.each([
   }
 )
 
-it('falls back when community is disabled or hidden and respects user-specific visibility', () => {
+it('falls back when community is disabled or hidden by admin', () => {
   const enabled = JSON.stringify({
     default_page: '/community',
     chat: { enabled: true, community: true },
@@ -175,23 +255,9 @@ it('falls back when community is disabled or hidden and respects user-specific v
   expect(resolveConsoleLanding(enabled, { role: ROLE.USER }, false)).toBe(
     '/dashboard/overview'
   )
-  expect(
-    resolveConsoleLanding(
-      enabled,
-      { sidebar_modules: '{"chat":{"community":false}}' },
-      true
-    )
-  ).toBe('/dashboard/overview')
-  expect(
-    resolveConsoleLanding(
-      enabled,
-      {
-        permissions: { sidebar_settings: false },
-        sidebar_modules: '{"chat":{"community":false}}',
-      },
-      true
-    )
-  ).toBe('/community')
+  expect(resolveConsoleLanding(enabled, { role: ROLE.USER }, true)).toBe(
+    '/community'
+  )
   expect(
     resolveConsoleLanding(
       '{"default_page":"/community","chat":{"enabled":false}}',
@@ -233,7 +299,7 @@ it('limits administrative destinations by role and uses a reachable fallback if 
   ).toBe('/profile')
 })
 
-it('allows the combined task logs destination while either of its sidebar modules is visible', () => {
+it('allows the combined task logs destination while either legacy task flag is enabled', () => {
   const config = JSON.stringify({
     default_page: '/usage-logs/task',
     console: { enabled: true, task: false, midjourney: true },
@@ -241,13 +307,13 @@ it('allows the combined task logs destination while either of its sidebar module
   expect(resolveConsoleLanding(config, { role: ROLE.USER }, false)).toBe(
     '/usage-logs/task'
   )
-  expect(
-    resolveConsoleLanding(
-      config,
-      { role: ROLE.USER, sidebar_modules: '{"console":{"midjourney":false}}' },
-      false
-    )
-  ).toBe('/dashboard/overview')
+  const bothOff = JSON.stringify({
+    default_page: '/usage-logs/task',
+    console: { enabled: true, task: false, midjourney: false },
+  })
+  expect(resolveConsoleLanding(bothOff, { role: ROLE.USER }, false)).toBe(
+    '/dashboard/overview'
+  )
 })
 
 it('refreshes invalidated settings before resolving console entry and reuses fresh status queries', async () => {
@@ -296,8 +362,6 @@ it.each([
     const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
       beforeLoad: ({ location, preload }) => {
         if (!preload) return
-        // Stop a redirect cycle so a regression fails instead of locking the
-        // test worker in an endless microtask loop, as it would the browser.
         if (visited.has(location.pathname)) {
           throw new Error('Console preload redirected back to itself')
         }
@@ -359,7 +423,13 @@ it('saves the check-in leaderboard visibility switch in sidebar module settings'
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
   const request = put.mock.calls[0][1] as { key: string; value: string }
   expect(request.key).toBe('SidebarModulesAdmin')
-  expect(JSON.parse(request.value)).toMatchObject({
-    personal: { checkin_leaderboard: false },
-  })
+  const saved = JSON.parse(request.value) as {
+    version: number
+    groups: { id: string; items: { id: string; enabled: boolean }[] }[]
+  }
+  const personal = saved.groups.find((g) => g.id === 'personal')
+  const leaderboard = personal?.items.find(
+    (i) => i.id === 'checkin_leaderboard'
+  )
+  expect(leaderboard?.enabled).toBe(false)
 })

@@ -21,112 +21,90 @@ import type { QueryClient } from '@tanstack/react-query'
 import { getChatStatus } from '@/features/community/api'
 import { ROLE } from '@/lib/roles'
 import {
-  isModuleEnabled,
-  parseSidebarConfig,
-  parseUserSidebarConfig,
+  isSidebarItemEnabledInLayout,
+  parseSidebarLayout,
+  type SidebarLayoutConfig,
 } from '@/lib/sidebar-modules'
+import {
+  DEFAULT_CONSOLE_PAGE as REGISTRY_DEFAULT_CONSOLE_PAGE,
+  SIDEBAR_ITEM_MAP,
+  SIDEBAR_ITEM_REGISTRY,
+  type SidebarItemId,
+} from '@/lib/sidebar-registry'
 import { statusQueryOptions } from '@/lib/status-query'
 
-// Fixed sidebar destinations only: never use a stored value as an arbitrary URL.
-export const CONSOLE_LANDING_PAGES = [
-  { url: '/dashboard/overview', labelKey: 'Overview' },
-  { url: '/dashboard/models', labelKey: 'Dashboard' },
-  { url: '/community', labelKey: 'Community chat' },
-  { url: '/playground', labelKey: 'Playground' },
-  { url: '/channel-status', labelKey: 'Channel status' },
-  { url: '/keys', labelKey: 'API Keys' },
-  { url: '/usage-logs/common', labelKey: 'Usage Logs' },
-  { url: '/usage-logs/audit', labelKey: 'Audit Logs' },
-  {
-    url: '/usage-logs/task',
-    labelKey: 'Task Logs',
-    configUrls: ['/usage-logs/drawing', '/usage-logs/task'],
-  },
-  { url: '/wallet', labelKey: 'Wallet' },
-  { url: '/profile', labelKey: 'Profile' },
-  { url: '/security', labelKey: 'Security & Access' },
-  { url: '/checkin-leaderboard', labelKey: 'Check-in leaderboard' },
-  {
-    url: '/visit-analytics',
-    labelKey: 'Visit analytics',
-    requiredRole: ROLE.ADMIN,
-  },
-  { url: '/channels', labelKey: 'Channels', requiredRole: ROLE.ADMIN },
-  { url: '/models/metadata', labelKey: 'Models', requiredRole: ROLE.ADMIN },
-  { url: '/users', labelKey: 'Users', requiredRole: ROLE.ADMIN },
-  { url: '/checkin', labelKey: 'User activity', requiredRole: ROLE.ADMIN },
-  {
-    url: '/redemption-codes',
-    labelKey: 'Redemption Codes',
-    requiredRole: ROLE.ADMIN,
-  },
-  {
-    url: '/subscriptions',
-    labelKey: 'Subscriptions',
-    requiredRole: ROLE.ADMIN,
-  },
-  {
-    url: '/system-info',
-    labelKey: 'System Info',
-    requiredRole: ROLE.SUPER_ADMIN,
-  },
-  {
-    url: '/task-plugins',
-    labelKey: 'Task Plugins',
-    requiredRole: ROLE.SUPER_ADMIN,
-  },
-  {
-    url: '/system-settings/site',
-    labelKey: 'System Settings',
-    requiredRole: ROLE.SUPER_ADMIN,
-  },
-] as const
+export type ConsoleLandingPageDef = {
+  itemId: SidebarItemId
+  url: string
+  labelKey: string
+  requiredRole?: number
+}
 
-export type ConsoleLandingPage = (typeof CONSOLE_LANDING_PAGES)[number]['url']
-export const DEFAULT_CONSOLE_PAGE: ConsoleLandingPage = '/dashboard/overview'
+// Fixed sidebar destinations only: never use a stored value as an arbitrary URL.
+export const CONSOLE_LANDING_PAGES: readonly ConsoleLandingPageDef[] =
+  SIDEBAR_ITEM_REGISTRY.filter(
+    (item): item is (typeof SIDEBAR_ITEM_REGISTRY)[number] & { url: string } =>
+      Boolean(item.canBeDefaultLanding && item.url)
+  ).map((item) => ({
+    itemId: item.id,
+    url: item.url,
+    labelKey: item.landingLabelKey ?? item.titleKey,
+    ...(item.requiredRole !== undefined
+      ? { requiredRole: item.requiredRole }
+      : {}),
+  }))
+
+export type ConsoleLandingPage = string
+export const DEFAULT_CONSOLE_PAGE: ConsoleLandingPage =
+  REGISTRY_DEFAULT_CONSOLE_PAGE
 
 export function parseConsoleDefaultPage(
   raw: string | null | undefined
 ): ConsoleLandingPage {
-  try {
-    const value: unknown = JSON.parse(raw || '{}').default_page
-    return (
-      CONSOLE_LANDING_PAGES.find((page) => page.url === value)?.url ??
-      DEFAULT_CONSOLE_PAGE
-    )
-  } catch {
-    return DEFAULT_CONSOLE_PAGE
-  }
+  return parseSidebarLayout(raw).default_page
 }
 
 export type ConsoleNavigationUser = {
   role?: number
-  sidebar_modules?: string
-  permissions?: { sidebar_settings?: boolean }
+}
+
+export function getAvailableConsolePagesFromLayout(
+  layout: SidebarLayoutConfig,
+  user: ConsoleNavigationUser | null | undefined,
+  communityEnabled: boolean
+): ConsoleLandingPageDef[] {
+  const role = user?.role ?? ROLE.USER
+  const available: ConsoleLandingPageDef[] = []
+
+  for (const group of layout.groups) {
+    if (!group.enabled) continue
+    for (const item of group.items) {
+      if (!item.enabled) continue
+      const def = SIDEBAR_ITEM_MAP[item.id]
+      if (!def?.canBeDefaultLanding || !def.url) continue
+      if (def.requiredRole !== undefined && role < def.requiredRole) continue
+      if (item.id === 'community' && !communityEnabled) continue
+      available.push({
+        itemId: def.id,
+        url: def.url,
+        labelKey: def.landingLabelKey ?? def.titleKey,
+        ...(def.requiredRole !== undefined
+          ? { requiredRole: def.requiredRole }
+          : {}),
+      })
+    }
+  }
+
+  return available
 }
 
 export function getAvailableConsolePages(
   raw: string | null | undefined,
   user: ConsoleNavigationUser | null | undefined,
   communityEnabled: boolean
-) {
-  const adminConfig = parseSidebarConfig(raw)
-  const userConfig =
-    user?.permissions?.sidebar_settings === false
-      ? null
-      : parseUserSidebarConfig(user?.sidebar_modules)
-  const role = user?.role ?? ROLE.USER
-  return CONSOLE_LANDING_PAGES.filter((page) => {
-    if ('requiredRole' in page && role < page.requiredRole) return false
-    if ('requiredRole' in page && adminConfig.admin.enabled === false) {
-      return false
-    }
-    if (page.url === '/community' && !communityEnabled) return false
-    const configUrls = 'configUrls' in page ? page.configUrls : [page.url]
-    return configUrls.some((url) =>
-      isModuleEnabled(url, adminConfig, userConfig)
-    )
-  })
+): ConsoleLandingPageDef[] {
+  const layout = parseSidebarLayout(raw)
+  return getAvailableConsolePagesFromLayout(layout, user, communityEnabled)
 }
 
 export function resolveConsoleLanding(
@@ -134,14 +112,25 @@ export function resolveConsoleLanding(
   user: ConsoleNavigationUser | null | undefined,
   communityEnabled: boolean
 ): ConsoleLandingPage {
-  const pages = getAvailableConsolePages(raw, user, communityEnabled)
-  const preferred = parseConsoleDefaultPage(raw)
-  return (
-    pages.find((page) => page.url === preferred)?.url ??
-    pages.find((page) => page.url === DEFAULT_CONSOLE_PAGE)?.url ??
-    pages[0]?.url ??
-    '/profile'
+  const layout = parseSidebarLayout(raw)
+  const pages = getAvailableConsolePagesFromLayout(
+    layout,
+    user,
+    communityEnabled
   )
+  const preferred = layout.default_page
+  const preferredPage = pages.find((page) => page.url === preferred)
+  if (preferredPage) return preferredPage.url
+
+  const defaultPage = pages.find((page) => page.url === DEFAULT_CONSOLE_PAGE)
+  if (defaultPage) return defaultPage.url
+
+  if (pages.length > 0) return pages[0].url
+
+  if (isSidebarItemEnabledInLayout(layout, 'profile')) {
+    return '/profile'
+  }
+  return '/profile'
 }
 
 // The generic console entry waits for fresh settings; explicit page URLs keep

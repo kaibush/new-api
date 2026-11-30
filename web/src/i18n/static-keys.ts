@@ -74,6 +74,11 @@ export const STATIC_I18N_KEYS = [
   'Not checked',
   'Allowlist exemption',
   'Select a valid console page.',
+  // Sidebar layout registry descriptions.
+  'Input audit policies and request processing rules.',
+  'Manage JavaScript task plugins and runtime.',
+  'Runtime health, versions, and environment status.',
+  'Site traffic and visitor metrics.',
   // Database maintenance API errors and task labels.
   'A database cleanup is already running. Wait for it to finish.',
   'Database cleanup',

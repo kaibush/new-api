@@ -16,14 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { parseConsoleDefaultPage } from '@/lib/console-landing'
-
 import { SystemInfoSection } from '../general/system-info-section'
 import {
   parseHeaderNavModules,
-  parseSidebarModulesAdmin,
+  parseSidebarLayout,
   serializeHeaderNavModules,
-  serializeSidebarModulesAdmin,
+  serializeSidebarLayout,
 } from '../maintenance/config'
 import { HeaderNavigationSection } from '../maintenance/header-navigation-section'
 import { NoticeSection } from '../maintenance/notice-section'
@@ -89,18 +87,11 @@ const SITE_SECTIONS = [
     id: 'sidebar-modules',
     titleKey: 'Sidebar modules',
     build: (settings: SiteSettings) => {
-      const sidebarConfig = parseSidebarModulesAdmin(
-        settings.SidebarModulesAdmin
-      )
-      const defaultPage = parseConsoleDefaultPage(settings.SidebarModulesAdmin)
-      const sidebarSerialized = serializeSidebarModulesAdmin(
-        sidebarConfig,
-        defaultPage
-      )
+      const sidebarLayout = parseSidebarLayout(settings.SidebarModulesAdmin)
+      const sidebarSerialized = serializeSidebarLayout(sidebarLayout)
       return (
         <SidebarModulesSection
-          defaultPage={defaultPage}
-          config={sidebarConfig}
+          layout={sidebarLayout}
           initialSerialized={sidebarSerialized}
         />
       )

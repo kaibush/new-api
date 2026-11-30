@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { QueryClient } from '@tanstack/react-query'
 
+import {
+  isSidebarLegacyModuleEnabled,
+  parseSidebarLayout,
+} from '@/lib/sidebar-modules'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
 
 export type ModuleAccess = { enabled: boolean; requireAuth: boolean }
@@ -216,17 +220,6 @@ export function isSidebarModuleEnabled(
   const raw = status.SidebarModulesAdmin
   if (!raw || String(raw).trim() === '') return true
 
-  try {
-    const parsed = JSON.parse(String(raw)) as Record<
-      string,
-      Record<string, boolean>
-    >
-    const sectionConfig = parsed[section]
-    if (!sectionConfig) return true
-    if (sectionConfig.enabled === false) return false
-    if (sectionConfig[module] === false) return false
-    return true
-  } catch {
-    return true
-  }
+  const layout = parseSidebarLayout(String(raw))
+  return isSidebarLegacyModuleEnabled(section, module, layout)
 }

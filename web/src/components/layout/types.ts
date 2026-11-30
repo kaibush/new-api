@@ -23,6 +23,7 @@ import type { TFunction } from 'i18next'
  * Base navigation item type
  */
 type BaseNavItem = {
+  id?: string
   title: string
   badge?: string
   icon?: React.ElementType

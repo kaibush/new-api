@@ -223,19 +223,10 @@ func (policy FilterPolicy) match(db *gorm.DB, user User) (*FilterTemplate, error
 
 func FilterIntakeOpen(db *gorm.DB) (bool, error) {
 	var row Option
-	if err := db.Where(&Option{Key: "SidebarModulesAdmin"}).Limit(1).Find(&row).Error; err != nil {
+	if err := db.Where(&Option{Key: setting.SidebarModulesAdminOptionKey}).Limit(1).Find(&row).Error; err != nil {
 		return false, err
 	}
-	var modules struct {
-		Personal struct {
-			Enabled   *bool `json:"enabled"`
-			Exemption bool  `json:"filter_exemption"`
-		} `json:"personal"`
-	}
-	if row.Value == "" || common.UnmarshalJsonStr(row.Value, &modules) != nil {
-		return false, nil
-	}
-	return modules.Personal.Exemption && (modules.Personal.Enabled == nil || *modules.Personal.Enabled), nil
+	return setting.IsSidebarFilterExemptionOpen(row.Value), nil
 }
 
 func exemptionStatus(db *gorm.DB, user User, policy FilterPolicy, now time.Time) (status ExemptionStatus, template *FilterTemplate, err error) {

@@ -21,149 +21,89 @@ import { useMemo } from 'react'
 import type { NavGroup, NavItem } from '@/components/layout/types'
 import { useStatus } from '@/hooks/use-status'
 import {
-  isModuleEnabled,
-  parseSidebarConfig,
-  parseUserSidebarConfig,
-  type SidebarModulesAdminConfig,
-  type SidebarModulesUserConfig,
+  isSidebarItemEnabledInLayout,
+  isSidebarUrlEnabled,
+  parseSidebarLayout,
+  type SidebarLayoutConfig,
 } from '@/lib/sidebar-modules'
-import { useAuthStore } from '@/stores/auth-store'
 
-/**
- * Check if a navigation item should be visible
- */
-function isNavItemVisible(
-  item: NavItem,
-  adminConfig: SidebarModulesAdminConfig,
-  userConfig: SidebarModulesUserConfig
-): boolean {
-  // Handle dynamic chat presets type — also runs the admin × user AND gate
+function isNavItemVisible(item: NavItem, layout: SidebarLayoutConfig): boolean {
   if ('type' in item && item.type === 'chat-presets') {
-    const adminChat = adminConfig.chat
-    const adminAllowed = Boolean(adminChat?.enabled && adminChat.chat === true)
-    if (!adminAllowed) return false
-    if (!userConfig) return true
-    const userChat = userConfig.chat
-    if (!userChat) return true
-    if (userChat.enabled === false) return false
-    return userChat.chat !== false
+    return isSidebarItemEnabledInLayout(layout, 'chat_presets')
   }
 
-  // Handle direct link type
   if ('url' in item && item.url) {
     const configUrls = item.configUrls ?? [item.url]
-    return configUrls.some((url) =>
-      isModuleEnabled(url as string, adminConfig, userConfig)
-    )
+    return configUrls.some((url) => isSidebarUrlEnabled(url as string, layout))
   }
 
-  // Handle collapsible type (with sub-items)
   if ('items' in item && item.items) {
-    // If has sub-items, show this collapsible item if at least one sub-item is visible
     return item.items.some((subItem) =>
-      isModuleEnabled(subItem.url as string, adminConfig, userConfig)
+      isSidebarUrlEnabled(subItem.url as string, layout)
     )
   }
 
   return true
 }
 
-/**
- * Filter navigation items
- */
 function filterNavItems(
   items: NavItem[],
-  adminConfig: SidebarModulesAdminConfig,
-  userConfig: SidebarModulesUserConfig
+  layout: SidebarLayoutConfig
 ): NavItem[] {
   return items
     .map((item) => {
-      // If collapsible item, also filter its sub-items
       if ('items' in item && item.items) {
-        const filteredSubItems = item.items.filter((subItem) =>
-          isModuleEnabled(subItem.url as string, adminConfig, userConfig)
-        )
-
         return {
           ...item,
-          items: filteredSubItems,
+          items: item.items.filter((subItem) =>
+            isSidebarUrlEnabled(subItem.url as string, layout)
+          ),
         }
       }
       return item
     })
-    .filter((item) => isNavItemVisible(item, adminConfig, userConfig))
+    .filter((item) => isNavItemVisible(item, layout))
 }
 
 /**
- * Filter sidebar navigation groups by admin × user sidebar_modules config.
- *
- * Two layers, AND-combined:
- *   1. Admin (status.SidebarModulesAdmin) — authoritative, falls back to
- *      DEFAULT_SIDEBAR_MODULES when empty/invalid. Disabling here hides the
- *      item for everyone regardless of user preference.
- *   2. User (auth.user.sidebar_modules) — narrower overlay, null sentinel
- *      means "don't narrow". A section/module is only hidden if the user
- *      explicitly set it to false; undefined fields default to visible so
- *      legacy users with empty sidebar_modules keep the full admin view.
- *      The overlay is also skipped entirely when the backend tells us the
- *      user cannot configure sidebar_settings (e.g. root accounts), so a
- *      stale historical value cannot lock them out of entries they have no
- *      UI to restore.
+ * Parse the authoritative admin-configured sidebar layout from `/api/status`.
  */
-export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
+export function useSidebarLayout(): SidebarLayoutConfig {
   const { status } = useStatus()
-  const { auth } = useAuthStore()
 
-  const adminConfig = useMemo(
+  return useMemo(
     () =>
-      parseSidebarConfig(
+      parseSidebarLayout(
         status?.SidebarModulesAdmin as string | null | undefined
       ),
     [status?.SidebarModulesAdmin]
   )
+}
 
-  const userConfig = useMemo(() => {
-    // If the backend marks the user as unable to configure the sidebar
-    // (e.g. root accounts), skip the user overlay entirely — a stale
-    // historical sidebar_modules value from a previous role would otherwise
-    // hide admin entries for someone who has no in-product UI to restore
-    // them.
-    if (auth?.user?.permissions?.sidebar_settings === false) {
-      return null
-    }
-    return parseUserSidebarConfig(auth?.user?.sidebar_modules)
-  }, [auth?.user?.permissions?.sidebar_settings, auth?.user?.sidebar_modules])
+/**
+ * Filter arbitrary navigation groups (such as Usage Logs sub-tabs) against the
+ * authoritative admin sidebar layout.
+ */
+export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
+  const layout = useSidebarLayout()
 
-  const filteredNavGroups = useMemo(
+  return useMemo(
     () =>
       navGroups
         .map((group) => ({
           ...group,
-          items: filterNavItems(group.items, adminConfig, userConfig),
+          items: filterNavItems(group.items, layout),
         }))
-        .filter((group) => group.items.length > 0), // Only show navigation groups with visible items
-    [navGroups, adminConfig, userConfig]
+        .filter((group) => group.items.length > 0),
+    [navGroups, layout]
   )
-
-  return filteredNavGroups
 }
 
 /**
- * Check whether a single route is visible under the current sidebar_modules
- * config. Used by entries living outside the sidebar (e.g. the profile
- * dropdown's wallet link) so they honour the same "wallet display" toggle.
+ * Check whether a single route is enabled under the admin sidebar layout.
+ * Used by entries outside the sidebar (e.g. profile dropdown wallet/security links).
  */
 export function useIsSidebarModuleVisible(url: string): boolean {
-  const { status } = useStatus()
-  const { auth } = useAuthStore()
-
-  const adminConfig = parseSidebarConfig(
-    status?.SidebarModulesAdmin as string | null | undefined
-  )
-  const userConfig =
-    auth?.user?.permissions?.sidebar_settings === false
-      ? null
-      : parseUserSidebarConfig(auth?.user?.sidebar_modules)
-
-  return isModuleEnabled(url, adminConfig, userConfig)
+  const layout = useSidebarLayout()
+  return isSidebarUrlEnabled(url, layout)
 }
