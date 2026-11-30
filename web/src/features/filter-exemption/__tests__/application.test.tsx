@@ -11,18 +11,23 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { api } from '@/lib/api'
+import { ROLE, type RoleValue } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { FilterExemptionPage } from '..'
+import { adminPath, type AdminGrant } from '../api'
 
 vi.mock('@/hooks/use-sidebar-config', () => ({
   useIsSidebarModuleVisible: vi.fn(),
 }))
 afterEach(() => {
   cleanup()
+  useAuthStore.getState().auth.reset()
   vi.restoreAllMocks()
 })
 
-function renderApplication() {
+function renderApplication(role: RoleValue = ROLE.USER) {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'viewer', role })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -111,31 +116,33 @@ it('submits only duration and a required reason and refreshes the remaining allo
   ).toBe(true)
 })
 
-it('lets a suspended user read their own history without exposing management actions', async () => {
+it('lets a suspended administrator read only their own history without super admin access', async () => {
   vi.mocked(useIsSidebarModuleVisible).mockReturnValue(true)
   const reason = 'Access needed for scheduled maintenance'
-  vi.spyOn(api, 'request').mockImplementation(async ({ url }) => ({
-    data: {
-      success: true,
-      data: url?.endsWith('/status')
-        ? { available: false, state: 'banned', active_id: 0 }
-        : {
-            items: [
-              {
-                id: 10,
-                reason,
-                state: 'expired',
-                starts_at: 100,
-                expires_at: 700,
-                ended_at: 0,
-                minutes: 10,
-              },
-            ],
-            total: 1,
-          },
-    },
-  }))
-  renderApplication()
+  const request = vi
+    .spyOn(api, 'request')
+    .mockImplementation(async ({ url }) => ({
+      data: {
+        success: true,
+        data: url?.endsWith('/status')
+          ? { available: false, state: 'banned', active_id: 0 }
+          : {
+              items: [
+                {
+                  id: 10,
+                  reason,
+                  state: 'expired',
+                  starts_at: 100,
+                  expires_at: 700,
+                  ended_at: 0,
+                  minutes: 10,
+                },
+              ],
+              total: 1,
+            },
+      },
+    }))
+  renderApplication(ROLE.ADMIN)
   const table = await screen.findByRole('table', {
     name: 'Application history',
   })
@@ -151,4 +158,79 @@ it('lets a suspended user read their own history without exposing management act
   expect(
     within(details).queryByRole('button', { name: /delete|revoke/i })
   ).toBeNull()
+  expect(screen.queryByRole('tab', { name: 'All applications' })).toBeNull()
+  expect(
+    request.mock.calls.some(([config]) => config.url?.startsWith(adminPath))
+  ).toBe(false)
+})
+
+it('lets a super admin manage other users’ exemptions from the same page', async () => {
+  vi.mocked(useIsSidebarModuleVisible).mockReturnValue(true)
+  const grant: AdminGrant = {
+    id: 42,
+    user_id: 2,
+    state: 'active',
+    reason: 'Scheduled maintenance',
+    minutes: 10,
+    starts_at: 100,
+    expires_at: 700,
+    ended_at: 0,
+    end_reason: '',
+    template_name: 'Maintenance',
+    instances: ['maintenance-filter'],
+  }
+  const reason = 'Maintenance completed'
+  const revokeUrl = `${adminPath}/records/${grant.id}/revoke`
+  const request = vi
+    .spyOn(api, 'request')
+    .mockImplementation(async ({ url }) => {
+      if (url === revokeUrl) grant.state = 'revoked'
+      const data = {
+        '/api/filter-exemption/status': {
+          available: false,
+          state: 'unavailable',
+        },
+        [`${adminPath}/records`]: { items: [{ ...grant }], total: 1 },
+        [`${adminPath}/bans`]: { items: [], total: 0 },
+      }[url ?? '']
+      return { data: { success: true, data } }
+    })
+  renderApplication(ROLE.SUPER_ADMIN)
+  expect(
+    screen.getByRole('tab', { name: 'My exemptions', selected: true })
+  ).toBeVisible()
+  fireEvent.click(screen.getByRole('tab', { name: 'All applications' }))
+  const table = await screen.findByRole('table', {
+    name: 'Application history',
+  })
+  fireEvent.click(within(table).getByRole('button', { name: 'View details' }))
+  const details = await screen.findByRole('dialog', {
+    name: 'Application details',
+  })
+  fireEvent.click(within(details).getByRole('button', { name: 'Revoke' }))
+  const confirmation = await screen.findByRole('alertdialog', {
+    name: 'Revoke',
+  })
+  const revoke = within(confirmation).getByRole('button', { name: 'Revoke' })
+  expect(revoke).toBeDisabled()
+  fireEvent.change(within(confirmation).getByLabelText('Reason'), {
+    target: { value: reason },
+  })
+  fireEvent.click(revoke)
+  expect(await within(table).findByText('Revoked')).toBeVisible()
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      method: 'post',
+      url: revokeUrl,
+      data: { reason },
+    })
+  )
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Applications suspended' }))
+  expect(
+    await screen.findByRole('table', { name: 'Applications suspended' })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Suspend applications' })
+  ).toBeVisible()
 })

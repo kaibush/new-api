@@ -197,7 +197,7 @@ export function InputAuditAllowlistDialog(props: {
           </Alert>
         )}
         <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-          <TabsList className='flex h-auto w-full flex-wrap'>
+          <TabsList wrap className='w-full' aria-label={t('User allowlist')}>
             <TabsTrigger value='entries'>{t('User allowlist')}</TabsTrigger>
             <TabsTrigger value='history'>{t('Allowlist history')}</TabsTrigger>
             <TabsTrigger value='templates'>{t('Templates')}</TabsTrigger>

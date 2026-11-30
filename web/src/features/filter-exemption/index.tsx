@@ -26,12 +26,15 @@ import { Field, FieldLabel } from '@/components/ui/field'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { ExemptionLedger } from '@/features/usage-logs/input-audit/self-exemption'
 import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -54,13 +57,36 @@ export function FilterExemptionPage() {
         {t('Temporary filter exemption')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Content>
-        {visible ? (
-          <ExemptionApplication />
-        ) : (
-          <ErrorState title={t('Unavailable')} />
-        )}
+        {visible ? <ExemptionViews /> : <ErrorState title={t('Unavailable')} />}
       </SectionPageLayout.Content>
     </SectionPageLayout>
+  )
+}
+
+function ExemptionViews() {
+  const { t } = useTranslation()
+  const canManage = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
+  if (!canManage) return <ExemptionApplication />
+
+  return (
+    <Tabs defaultValue='personal' className='mx-auto w-full max-w-6xl gap-4'>
+      <TabsList wrap aria-label={t('Temporary filter exemption')}>
+        <TabsTrigger value='personal'>{t('My exemptions')}</TabsTrigger>
+        <TabsTrigger value='applications'>{t('All applications')}</TabsTrigger>
+        <TabsTrigger value='bans'>{t('Applications suspended')}</TabsTrigger>
+      </TabsList>
+      <TabsContent value='personal'>
+        <ExemptionApplication />
+      </TabsContent>
+      <TabsContent value='applications'>
+        <ExemptionLedger />
+      </TabsContent>
+      <TabsContent value='bans'>
+        <ExemptionLedger bans />
+      </TabsContent>
+    </Tabs>
   )
 }
 

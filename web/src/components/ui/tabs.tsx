@@ -57,13 +57,20 @@ const tabsListVariants = cva(
 function TabsList({
   className,
   variant = 'default',
+  wrap = false,
   ...props
-}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+}: TabsPrimitive.List.Props &
+  VariantProps<typeof tabsListVariants> & { wrap?: boolean }) {
   return (
     <TabsPrimitive.List
       data-slot='tabs-list'
       data-variant={variant}
-      className={cn(tabsListVariants({ variant }), className)}
+      data-wrap={wrap ? '' : undefined}
+      className={cn(
+        tabsListVariants({ variant }),
+        wrap && 'max-w-full flex-wrap gap-1 group-data-horizontal/tabs:h-auto',
+        className
+      )}
       {...props}
     />
   )
@@ -78,6 +85,7 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
         'group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-active:bg-transparent dark:group-data-[variant=line]/tabs-list:data-active:border-transparent dark:group-data-[variant=line]/tabs-list:data-active:bg-transparent',
         'data-active:bg-background data-active:text-foreground dark:data-active:border-input dark:data-active:bg-input/30 dark:data-active:text-foreground',
         'after:bg-foreground after:absolute after:opacity-0 after:transition-opacity group-data-horizontal/tabs:after:inset-x-0 group-data-horizontal/tabs:after:bottom-[-5px] group-data-horizontal/tabs:after:h-0.5 group-data-vertical/tabs:after:inset-y-0 group-data-vertical/tabs:after:-right-1 group-data-vertical/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:data-active:after:opacity-100',
+        'group-data-wrap/tabs-list:h-auto group-data-wrap/tabs-list:min-h-10 group-data-wrap/tabs-list:min-w-0 group-data-wrap/tabs-list:max-w-full group-data-wrap/tabs-list:flex-auto group-data-wrap/tabs-list:whitespace-normal group-data-wrap/tabs-list:wrap-anywhere',
         className
       )}
       {...props}
