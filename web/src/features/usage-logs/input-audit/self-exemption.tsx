@@ -1,14 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ListFilter, ShieldBan } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
@@ -25,8 +32,17 @@ import {
   type Policy,
   type Template,
 } from '@/features/filter-exemption/api'
-import { GrantRecords, RecordPages } from '@/features/filter-exemption/records'
+import {
+  ExemptionDetailsButton,
+  GrantDetails,
+  GrantRecords,
+  RecordPages,
+} from '@/features/filter-exemption/records'
 import { useExemptionLabels } from '@/features/filter-exemption/use-exemption-labels'
+import {
+  DetailRow,
+  DetailSection,
+} from '@/features/usage-logs/components/dialogs/log-detail-layout'
 import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
@@ -311,8 +327,8 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
     end: '',
   })
   const [applied, setApplied] = useState(filter)
-  const [record, setRecord] = useState<AdminGrant>()
-  const [remove, setRemove] = useState<Ban>()
+  const [selected, setSelected] = useState<number>()
+  const [confirm, setConfirm] = useState<'revoke' | 'delete' | 'unban'>()
   const [banOpen, setBanOpen] = useState(false)
   const [banUser, setBanUser] = useState<number>()
   const [reason, setReason] = useState('')
@@ -348,12 +364,22 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
       }),
     enabled: bans,
   })
+  const record = !bans
+    ? records.data?.items.find((row) => row.id === selected)
+    : undefined
+  const ban = bans
+    ? blocked.data?.items.find((row) => row.user_id === selected)
+    : undefined
+  const query = bans ? blocked : records
   const change = useMutation({
-    mutationFn: (action: 'revoke' | 'ban' | 'unban') => {
+    mutationFn: (action: 'revoke' | 'ban' | 'unban' | 'delete') => {
+      if (action === 'delete') {
+        return exemptionRequest('delete', `${adminPath}/records/${selected}`)
+      }
       if (action === 'revoke') {
         return exemptionRequest(
           'post',
-          `${adminPath}/records/${record?.id}/revoke`,
+          `${adminPath}/records/${selected}/revoke`,
           { reason: reason.trim() }
         )
       }
@@ -366,20 +392,43 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
             : 0,
         })
       }
-      return exemptionRequest('delete', `${adminPath}/bans/${remove?.user_id}`)
+      return exemptionRequest('delete', `${adminPath}/bans/${selected}`)
     },
     onError: (error) => handleServerError(error),
-    onSuccess: () => {
-      setRecord(undefined)
-      setRemove(undefined)
+    onSuccess: async (_, action) => {
+      setSelected(undefined)
+      setConfirm(undefined)
       setBanOpen(false)
       setReason('')
       setBanUser(undefined)
       setExpiry('')
-      void client.invalidateQueries({ queryKey: key })
+      const removesRow =
+        action === 'delete' ||
+        action === 'unban' ||
+        (action === 'revoke' && applied.state === 'active')
+      if (removesRow && page > 1 && query.data?.items.length === 1) {
+        setPage(page - 1)
+      }
+      await Promise.all([
+        client.invalidateQueries({ queryKey: key }),
+        client.invalidateQueries({ queryKey: ['filter-exemption'] }),
+      ])
     },
   })
-  const query = bans ? blocked : records
+  const confirmationTitles = {
+    unban: t('Resume applications'),
+    delete: t('Delete application record'),
+    revoke: t('Revoke'),
+  }
+  const confirmationDescriptions = {
+    unban: t(
+      'Removing this suspension lets the user apply again. It does not restore a revoked exemption.'
+    ),
+    delete: t(
+      'Remove this record from both application histories? Quota, cooldowns and audit evidence are retained.'
+    ),
+    revoke: t('Ending an exemption does not restore quota.'),
+  }
   return (
     <section className='space-y-3'>
       {bans ? (
@@ -397,150 +446,153 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
           </Button>
         </div>
       ) : (
-        <form
-          className='grid gap-3 rounded-lg border p-3 sm:grid-cols-2 lg:grid-cols-3'
-          onSubmit={(event) => {
-            event.preventDefault()
-            setPage(1)
-            setApplied(filter)
-          }}
-        >
-          {(['user_id', 'reason', 'start', 'end'] as const).map((field) => (
-            <Field key={field}>
-              <FieldLabel htmlFor={`filter-${field}`}>
-                {
-                  {
-                    user_id: t('User ID'),
-                    reason: t('Reason'),
-                    start: t('Start time'),
-                    end: t('End time'),
-                  }[field]
-                }
-              </FieldLabel>
-              <Input
-                id={`filter-${field}`}
-                type={
-                  {
-                    user_id: 'number',
-                    reason: 'search',
-                    start: 'datetime-local',
-                    end: 'datetime-local',
-                  }[field]
-                }
-                value={filter[field]}
-                onChange={(event) =>
-                  setFilter({ ...filter, [field]: event.target.value })
-                }
-              />
-            </Field>
-          ))}
-          <Field>
-            <FieldLabel htmlFor='grant-state'>{t('Status')}</FieldLabel>
-            <NativeSelect
-              id='grant-state'
-              value={filter.state}
-              onChange={(event) =>
-                setFilter({ ...filter, state: event.target.value })
-              }
-            >
-              <NativeSelectOption value=''>{t('All')}</NativeSelectOption>
-              {['active', 'expired', 'revoked', 'cancelled'].map((state) => (
-                <NativeSelectOption key={state} value={state}>
-                  {labels[state]}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </Field>
-          <div className='flex flex-wrap items-end justify-end gap-2 sm:col-span-2 lg:col-span-1'>
-            <Button
-              className='min-h-11 sm:min-h-9'
-              variant='outline'
-              type='button'
-              onClick={() => {
-                const cleared = {
-                  user_id: '',
-                  reason: '',
-                  state: '',
-                  start: '',
-                  end: '',
-                }
-                setFilter(cleared)
-                setApplied(cleared)
+        <Collapsible>
+          <CollapsibleTrigger render={<Button variant='outline' />}>
+            <ListFilter />
+            {t('Filters')}
+            {Object.values(applied).some(Boolean) && ' •'}
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <form
+              className='mt-2 grid gap-3 rounded-lg border p-3 sm:grid-cols-2 lg:grid-cols-3'
+              onSubmit={(event) => {
+                event.preventDefault()
                 setPage(1)
+                setApplied(filter)
               }}
             >
-              {t('Reset')}
-            </Button>
-            <Button className='min-h-11 sm:min-h-9' type='submit'>
-              {t('Search')}
-            </Button>
-          </div>
-        </form>
+              {(['user_id', 'reason', 'start', 'end'] as const).map((field) => (
+                <Field key={field}>
+                  <FieldLabel htmlFor={`filter-${field}`}>
+                    {
+                      {
+                        user_id: t('User ID'),
+                        reason: t('Reason'),
+                        start: t('Start time'),
+                        end: t('End time'),
+                      }[field]
+                    }
+                  </FieldLabel>
+                  <Input
+                    id={`filter-${field}`}
+                    type={
+                      {
+                        user_id: 'number',
+                        reason: 'search',
+                        start: 'datetime-local',
+                        end: 'datetime-local',
+                      }[field]
+                    }
+                    value={filter[field]}
+                    onChange={(event) =>
+                      setFilter({ ...filter, [field]: event.target.value })
+                    }
+                  />
+                </Field>
+              ))}
+              <Field>
+                <FieldLabel htmlFor='grant-state'>{t('Status')}</FieldLabel>
+                <NativeSelect
+                  id='grant-state'
+                  value={filter.state}
+                  onChange={(event) =>
+                    setFilter({ ...filter, state: event.target.value })
+                  }
+                >
+                  <NativeSelectOption value=''>{t('All')}</NativeSelectOption>
+                  {['active', 'expired', 'revoked', 'cancelled'].map(
+                    (state) => (
+                      <NativeSelectOption key={state} value={state}>
+                        {labels[state]}
+                      </NativeSelectOption>
+                    )
+                  )}
+                </NativeSelect>
+              </Field>
+              <div className='flex flex-wrap items-end justify-end gap-2 sm:col-span-2 lg:col-span-1'>
+                <Button
+                  className='min-h-11 sm:min-h-9'
+                  variant='outline'
+                  type='button'
+                  onClick={() => {
+                    const cleared = {
+                      user_id: '',
+                      reason: '',
+                      state: '',
+                      start: '',
+                      end: '',
+                    }
+                    setFilter(cleared)
+                    setApplied(cleared)
+                    setPage(1)
+                  }}
+                >
+                  {t('Reset')}
+                </Button>
+                <Button className='min-h-11 sm:min-h-9' type='submit'>
+                  {t('Search')}
+                </Button>
+              </div>
+            </form>
+          </CollapsibleContent>
+        </Collapsible>
       )}
       {query.isError && <ErrorState onRetry={() => void query.refetch()} />}
       {query.isPending && <LoadingState />}
       {query.isSuccess && bans && (
-        <>
-          {!blocked.data?.items.length && (
-            <EmptyState title={t('No records')} />
-          )}{' '}
-          {blocked.data?.items.map((row) => (
-            <div
-              key={row.user_id}
-              className='flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-start sm:justify-between'
-            >
-              <div className='min-w-0 space-y-1'>
-                <p>
-                  {t('User')}: <UserIdentity userId={row.user_id} /> ·{' '}
-                  {row.expires_at
-                    ? formatTimestamp(row.expires_at)
-                    : t('Never expires')}
-                </p>
-                <p className='text-muted-foreground text-sm break-words'>
-                  {row.reason}
-                </p>
-              </div>
-              <Button
-                className='min-h-11 shrink-0 self-start sm:min-h-9'
-                variant='outline'
-                onClick={() => setRemove(row)}
-              >
-                {t('Resume applications')}
-              </Button>
-            </div>
-          ))}
-        </>
+        <StaticDataTable<Ban>
+          tableProps={{ 'aria-label': t('Applications suspended') }}
+          data={blocked.data?.items ?? []}
+          getRowKey={(row) => row.user_id}
+          emptyContent={
+            <EmptyState
+              icon={ShieldBan}
+              className='min-h-32'
+              title={t('No records')}
+            />
+          }
+          columns={[
+            {
+              id: 'user',
+              header: t('User'),
+              cell: (row) => <UserIdentity userId={row.user_id} />,
+            },
+            {
+              id: 'expiry',
+              header: t('Expires at'),
+              truncate: false,
+              cellClassName: 'max-sm:whitespace-normal',
+              cell: (row) =>
+                row.expires_at
+                  ? formatTimestamp(row.expires_at)
+                  : t('Never expires'),
+            },
+            {
+              id: 'operator',
+              header: t('Operator'),
+              className: 'max-sm:hidden',
+              cellClassName: 'max-sm:hidden',
+              cell: (row) => <UserIdentity userId={row.created_by} />,
+            },
+            {
+              id: 'actions',
+              header: t('Actions'),
+              className: 'text-right',
+              cellClassName: 'text-right',
+              cell: (row) => (
+                <ExemptionDetailsButton
+                  onClick={() => setSelected(row.user_id)}
+                />
+              ),
+            },
+          ]}
+        />
       )}
       {query.isSuccess && !bans && (
         <GrantRecords
           rows={records.data?.items ?? []}
-          details={(row) => (
-            <>
-              <p>
-                {t('User')}: <UserIdentity userId={row.user_id} /> ·{' '}
-                {row.template_name}
-              </p>
-              <p className='break-all'>{row.instances.join(', ')}</p>
-              {row.end_reason && (
-                <p>
-                  {row.end_reason === 'policy_changed'
-                    ? t('Configuration changed')
-                    : row.end_reason}
-                </p>
-              )}
-              {row.state === 'active' && (
-                <Button
-                  variant='outline'
-                  onClick={() => {
-                    setReason('')
-                    setRecord(row)
-                  }}
-                >
-                  {t('Revoke')}
-                </Button>
-              )}
-            </>
-          )}
+          user={(row) => <UserIdentity userId={row.user_id} />}
+          onView={(row) => setSelected(row.id)}
         />
       )}
       <RecordPages
@@ -548,6 +600,92 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
         total={query.data?.total ?? 0}
         change={setPage}
       />
+      <GrantDetails
+        grant={confirm ? undefined : record}
+        close={() => setSelected(undefined)}
+        footer={
+          record && (
+            <Button
+              variant='destructive'
+              onClick={() => {
+                setReason('')
+                setConfirm(record.state === 'active' ? 'revoke' : 'delete')
+              }}
+            >
+              {record.state === 'active'
+                ? t('Revoke')
+                : t('Delete application record')}
+            </Button>
+          )
+        }
+      >
+        {record && (
+          <DetailSection label={t('Administration')}>
+            <DetailRow
+              label={t('User')}
+              value={<UserIdentity userId={record.user_id} />}
+            />
+            <DetailRow label={t('Template')} value={record.template_name} />
+            <DetailRow
+              label={t('Content filtering instances')}
+              value={record.instances.join(', ')}
+            />
+            {record.end_reason && (
+              <DetailRow
+                label={t('Revocation reason')}
+                value={
+                  record.end_reason === 'policy_changed'
+                    ? t('Configuration changed')
+                    : record.end_reason
+                }
+              />
+            )}
+          </DetailSection>
+        )}
+      </GrantDetails>
+      <Dialog
+        open={!!ban && !confirm}
+        onOpenChange={(open) => {
+          if (!open) setSelected(undefined)
+        }}
+        title={t('Suspension details')}
+        fitVisualViewport
+        contentClassName='sm:max-w-lg'
+        bodyClassName='grid gap-4'
+        footer={
+          <Button variant='outline' onClick={() => setConfirm('unban')}>
+            {t('Resume applications')}
+          </Button>
+        }
+      >
+        {ban && (
+          <>
+            <DetailSection label={t('Overview')}>
+              <DetailRow
+                label={t('User')}
+                value={<UserIdentity userId={ban.user_id} />}
+              />
+              <DetailRow
+                label={t('Expires at')}
+                value={
+                  ban.expires_at
+                    ? formatTimestamp(ban.expires_at)
+                    : t('Never expires')
+                }
+              />
+              <DetailRow
+                label={t('Operator')}
+                value={<UserIdentity userId={ban.created_by} />}
+              />
+            </DetailSection>
+            <DetailSection label={t('Reason')}>
+              <p className='text-sm wrap-anywhere whitespace-pre-wrap'>
+                {ban.reason}
+              </p>
+            </DetailSection>
+          </>
+        )}
+      </Dialog>
       <Dialog
         open={banOpen}
         onOpenChange={(open) => {
@@ -626,29 +764,27 @@ export function ExemptionLedger({ bans = false }: { bans?: boolean }) {
         </form>
       </Dialog>
       <ConfirmDialog
-        open={!!record || !!remove}
+        open={!!confirm && (!!record || !!ban)}
         onOpenChange={(open) => {
-          if (!open) {
-            setRecord(undefined)
-            setRemove(undefined)
-          }
+          if (!open && !change.isPending) setConfirm(undefined)
         }}
-        title={remove ? t('Resume applications') : t('Revoke')}
-        desc={
-          remove
-            ? t('Resume applications')
-            : t('Ending an exemption does not restore quota.')
-        }
-        disabled={!!record && !reason.trim()}
+        title={confirm && confirmationTitles[confirm]}
+        desc={confirm ? confirmationDescriptions[confirm] : ''}
+        confirmText={confirm && confirmationTitles[confirm]}
+        destructive={confirm !== 'unban'}
+        disabled={confirm === 'revoke' && !reason.trim()}
         isLoading={change.isPending}
-        handleConfirm={() => change.mutate(remove ? 'unban' : 'revoke')}
+        handleConfirm={() => {
+          if (confirm) change.mutate(confirm)
+        }}
       >
-        {(record || remove) && (
+        {(record || ban) && (
           <p className='min-w-0'>
-            <UserIdentity userId={record?.user_id ?? remove?.user_id ?? 0} />
+            <UserIdentity userId={record?.user_id ?? ban?.user_id ?? 0} />
+            {record && ` · #${record.id}`}
           </p>
         )}
-        {record && (
+        {confirm === 'revoke' && (
           <Field>
             <FieldLabel htmlFor='revoke-reason'>{t('Reason')}</FieldLabel>
             <Textarea

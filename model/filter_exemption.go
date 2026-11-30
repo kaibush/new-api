@@ -43,20 +43,21 @@ type FilterPolicy struct {
 }
 
 type FilterExemption struct {
-	ID            int64    `json:"id" gorm:"primaryKey"`
-	UserID        int      `json:"user_id" gorm:"index:idx_filter_user_time,priority:1;index:idx_filter_user_expiry,priority:1"`
-	TemplateID    string   `json:"template_id" gorm:"type:varchar(64)"`
-	TemplateName  string   `json:"template_name" gorm:"type:varchar(128)"`
-	Instances     []string `json:"instances" gorm:"serializer:json;type:text"`
-	PolicyVersion int64    `json:"policy_version"`
-	Reason        string   `json:"reason" gorm:"type:text"`
-	Minutes       int      `json:"minutes"`
-	StartsAt      int64    `json:"starts_at" gorm:"index:idx_filter_user_time,priority:2"`
-	ExpiresAt     int64    `json:"expires_at" gorm:"index:idx_filter_user_expiry,priority:2"`
-	EndedAt       int64    `json:"ended_at"`
-	EndedBy       int      `json:"ended_by"`
-	State         string   `json:"state" gorm:"type:varchar(16)"`
-	EndReason     string   `json:"end_reason" gorm:"type:text"`
+	ID            int64          `json:"id" gorm:"primaryKey"`
+	UserID        int            `json:"user_id" gorm:"index:idx_filter_user_time,priority:1;index:idx_filter_user_expiry,priority:1"`
+	TemplateID    string         `json:"template_id" gorm:"type:varchar(64)"`
+	TemplateName  string         `json:"template_name" gorm:"type:varchar(128)"`
+	Instances     []string       `json:"instances" gorm:"serializer:json;type:text"`
+	PolicyVersion int64          `json:"policy_version"`
+	Reason        string         `json:"reason" gorm:"type:text"`
+	Minutes       int            `json:"minutes"`
+	StartsAt      int64          `json:"starts_at" gorm:"index:idx_filter_user_time,priority:2"`
+	ExpiresAt     int64          `json:"expires_at" gorm:"index:idx_filter_user_expiry,priority:2"`
+	EndedAt       int64          `json:"ended_at"`
+	EndedBy       int            `json:"ended_by"`
+	State         string         `json:"state" gorm:"type:varchar(16)"`
+	EndReason     string         `json:"end_reason" gorm:"type:text"`
+	DeletedAt     gorm.DeletedAt `json:"-"`
 }
 
 type FilterExemptionBan struct {
@@ -292,7 +293,7 @@ func exemptionStatus(db *gorm.DB, user User, policy FilterPolicy, now time.Time)
 		Minutes int
 		First   int64
 	}
-	if err = db.Model(&FilterExemption{}).Select("COUNT(*) AS count, COALESCE(SUM(minutes),0) AS minutes, COALESCE(MIN(starts_at),0) AS first").Where("user_id = ? AND starts_at >= ? AND starts_at <= ?", user.Id, start.Unix(), now.Unix()).Scan(&used).Error; err != nil {
+	if err = db.Unscoped().Model(&FilterExemption{}).Select("COUNT(*) AS count, COALESCE(SUM(minutes),0) AS minutes, COALESCE(MIN(starts_at),0) AS first").Where("user_id = ? AND starts_at >= ? AND starts_at <= ?", user.Id, start.Unix(), now.Unix()).Scan(&used).Error; err != nil {
 		return status, nil, err
 	}
 	if template.Period == "rolling_7d" && used.Count > 0 {
@@ -301,7 +302,7 @@ func exemptionStatus(db *gorm.DB, user User, policy FilterPolicy, now time.Time)
 	status.MaxCount, status.TotalMinutes, status.MinMinutes, status.MaxMinutes = template.MaxCount, template.TotalMinutes, template.MinMinutes, template.MaxMinutes
 	status.RemainingCount, status.RemainingMinutes = max(0, template.MaxCount-used.Count), max(0, template.TotalMinutes-used.Minutes)
 	var last FilterExemption
-	query := db.Select("id", "template_id", "expires_at", "ended_at", "state").Where("user_id = ?", user.Id).Order("id DESC").Limit(1).Find(&last)
+	query := db.Unscoped().Select("id", "template_id", "expires_at", "ended_at", "state").Where("user_id = ?", user.Id).Order("id DESC").Limit(1).Find(&last)
 	if query.Error != nil {
 		return status, nil, query.Error
 	}

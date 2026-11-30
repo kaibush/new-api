@@ -410,6 +410,7 @@ func SetApiRouter(router *gin.Engine) {
 		filterAdmin.PUT("/policy", controller.UpdateFilterPolicy)
 		filterAdmin.GET("/records", controller.ListExemptions(true))
 		filterAdmin.POST("/records/:id/revoke", controller.EndExemption(true))
+		filterAdmin.DELETE("/records/:id", controller.DeleteExemptionRecord)
 		filterAdmin.GET("/bans", controller.ManageExemptionBans)
 		filterAdmin.POST("/bans", controller.ManageExemptionBans)
 		filterAdmin.DELETE("/bans/:id", controller.ManageExemptionBans)

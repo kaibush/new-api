@@ -635,7 +635,16 @@ func TestInputAuditAllowlistDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "test.filter", dry.Rejected.Code)
 
 			t.Run("self service", func(t *testing.T) {
-				require.NoError(t, db.AutoMigrate(&model.User{}, &model.FilterExemption{}, &model.FilterExemptionBan{}))
+				require.NoError(t, db.AutoMigrate(&model.User{}, &model.FilterExemption{}, &model.FilterExemptionBan{}, &model.AuditLog{}))
+				previousLogDB, previousKind, previousRedis := model.LOG_DB, common.LogDatabaseType(), common.RedisEnabled
+				model.LOG_DB = db
+				common.SetLogDatabaseType(common.DatabaseType(dialect))
+				common.RedisEnabled = false
+				t.Cleanup(func() {
+					model.LOG_DB = previousLogDB
+					common.SetLogDatabaseType(previousKind)
+					common.RedisEnabled = previousRedis
+				})
 				user := model.User{Username: "grant-user", Group: "default", Status: common.UserStatusEnabled}
 				require.NoError(t, db.Create(&user).Error)
 				choices := filterInstanceChoices()
@@ -715,7 +724,35 @@ func TestInputAuditAllowlistDatabaseMatrix(t *testing.T) {
 					assert.NotContains(t, response.Body.String(), private)
 				}
 				assert.ErrorIs(t, model.EndFilterExemption(db, status.ActiveID, user.Id+1, user.Id+1, ""), model.ErrExemptionUnavailable)
+				admin := gin.New()
+				admin.Use(func(ctx *gin.Context) { ctx.Set("id", user.Id); ctx.Set("role", common.RoleRootUser) })
+				admin.DELETE("/records/:id", DeleteExemptionRecord)
+				remove := httptest.NewRequest("DELETE", fmt.Sprintf("/records/%d", status.ActiveID), nil)
+				response = httptest.NewRecorder()
+				admin.ServeHTTP(response, remove)
+				require.Equal(t, 409, response.Code)
 				require.NoError(t, model.EndFilterExemption(db, status.ActiveID, user.Id, user.Id, ""))
+				response = httptest.NewRecorder()
+				admin.ServeHTTP(response, remove)
+				require.Equal(t, 200, response.Code)
+				var deletion model.AuditLog
+				require.NoError(t, db.Where("action = ?", "input_audit.exemption_deleted").First(&deletion).Error)
+				assert.Equal(t, user.Id, deletion.UserId)
+				for _, asAdmin := range []bool{false, true} {
+					response = httptest.NewRecorder()
+					ctx, _ = gin.CreateTestContext(response)
+					ctx.Request = httptest.NewRequest("GET", "/records", nil)
+					ctx.Set("id", user.Id)
+					ListExemptions(asAdmin)(ctx)
+					require.Equal(t, 200, response.Code)
+					assert.Contains(t, response.Body.String(), `"total":0`)
+					assert.NotContains(t, response.Body.String(), reason)
+				}
+				afterDelete, err := model.UserExemptionStatus(db, user.Id)
+				require.NoError(t, err)
+				assert.Positive(t, afterDelete.NextAt)
+				assert.Equal(t, 1, afterDelete.RemainingCount)
+				assert.Equal(t, 4, afterDelete.RemainingMinutes)
 				assert.ErrorIs(t, model.ApplyFilterExemption(db, user.Id, 8, reason, choices), model.ErrExemptionLimit)
 				require.NoError(t, model.ApplyFilterExemption(db, user.Id, 4, reason, choices))
 				require.NoError(t, model.BanFilterExemptions(db, model.FilterExemptionBan{UserID: user.Id, Reason: "review", CreatedBy: 99}))
@@ -730,6 +767,22 @@ func TestInputAuditAllowlistDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "exhausted", status.State)
 				assert.Zero(t, status.RemainingMinutes)
+
+				past := time.Now().Add(-24 * time.Hour).Unix()
+				oldGrant := model.FilterExemption{UserID: user.Id, State: "active", StartsAt: past, ExpiresAt: past + 600, Minutes: 10, Reason: "Historical maintenance"}
+				require.NoError(t, db.Create(&oldGrant).Error)
+				response = httptest.NewRecorder()
+				admin.ServeHTTP(response, httptest.NewRequest("DELETE", fmt.Sprintf("/records/%d", oldGrant.ID), nil))
+				require.Equal(t, 200, response.Code)
+				audit := model.InputAudit{UserId: user.Id, CreatedAt: past + 30, Content: "Archived request", ContentHash: "archived", RequestId: "archived-request"}
+				require.NoError(t, db.Create(&audit).Error)
+				review, err := model.CreateInputAuditCase(db, audit.Id, user.Id, "Review archived request")
+				require.NoError(t, err)
+				snapshot, err := model.InputAuditCaseSnapshotOf(review)
+				require.NoError(t, err)
+				require.NotNil(t, snapshot.SelfExemption)
+				assert.Equal(t, oldGrant.ID, snapshot.SelfExemption.ID)
+				assert.Equal(t, oldGrant.Reason, snapshot.SelfExemption.Reason)
 			})
 
 			// A replacement without consent must run, despite an existing exemption.

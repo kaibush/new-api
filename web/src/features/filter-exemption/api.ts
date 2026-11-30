@@ -19,7 +19,12 @@ export type AdminGrant = Grant & {
   instances: string[]
   end_reason: string
 }
-export type Ban = { user_id: number; reason: string; expires_at: number }
+export type Ban = {
+  user_id: number
+  reason: string
+  expires_at: number
+  created_by: number
+}
 export type GrantPage<T> = { items: T[]; total: number }
 export type GrantStatus = {
   available: boolean

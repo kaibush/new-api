@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -36,7 +37,9 @@ it('does not load personal records or render an application when the menu is clo
   vi.mocked(useIsSidebarModuleVisible).mockReturnValue(false)
   const request = vi.spyOn(api, 'request')
   renderApplication()
-  expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
+  expect(
+    screen.queryByRole('button', { name: 'Request an exemption' })
+  ).toBeNull()
   expect(request).not.toHaveBeenCalled()
 })
 
@@ -72,7 +75,13 @@ it('submits only duration and a required reason and refreshes the remaining allo
       }
     })
   renderApplication()
-  const apply = await screen.findByRole('button', { name: 'Apply' })
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Request an exemption' })
+  )
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Request an exemption',
+  })
+  const apply = within(dialog).getByRole('button', { name: 'Submit' })
   expect(apply).toBeDisabled()
   fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '10' } })
   fireEvent.change(
@@ -92,10 +101,54 @@ it('submits only duration and a required reason and refreshes the remaining allo
   expect(
     await screen.findByRole('button', { name: 'End exemption' })
   ).toBeInTheDocument()
-  expect(screen.getByText(/Minutes remaining: 20 \/ 30/)).toBeInTheDocument()
+  expect(
+    screen.getByRole('progressbar', { name: 'Minutes remaining' })
+  ).toHaveAttribute('aria-valuenow', '20')
   expect(
     request.mock.calls.every(([config]) =>
       config.url?.startsWith('/api/filter-exemption/')
     )
   ).toBe(true)
+})
+
+it('lets a suspended user read their own history without exposing management actions', async () => {
+  vi.mocked(useIsSidebarModuleVisible).mockReturnValue(true)
+  const reason = 'Access needed for scheduled maintenance'
+  vi.spyOn(api, 'request').mockImplementation(async ({ url }) => ({
+    data: {
+      success: true,
+      data: url?.endsWith('/status')
+        ? { available: false, state: 'banned', active_id: 0 }
+        : {
+            items: [
+              {
+                id: 10,
+                reason,
+                state: 'expired',
+                starts_at: 100,
+                expires_at: 700,
+                ended_at: 0,
+                minutes: 10,
+              },
+            ],
+            total: 1,
+          },
+    },
+  }))
+  renderApplication()
+  const table = await screen.findByRole('table', {
+    name: 'Application history',
+  })
+  expect(
+    screen.queryByRole('button', { name: 'Request an exemption' })
+  ).toBeNull()
+  expect(within(table).queryByText(reason)).toBeNull()
+  fireEvent.click(within(table).getByRole('button', { name: 'View details' }))
+  const details = await screen.findByRole('dialog', {
+    name: 'Application details',
+  })
+  expect(within(details).getByText(reason)).toBeInTheDocument()
+  expect(
+    within(details).queryByRole('button', { name: /delete|revoke/i })
+  ).toBeNull()
 })

@@ -170,7 +170,7 @@ func CreateInputAuditCase(db *gorm.DB, auditID int64, operator int, reason strin
 		}
 		if policy.Version > 0 {
 			var grant FilterExemption
-			result := tx.Where("user_id = ? AND starts_at <= ? AND expires_at > ? AND (ended_at = 0 OR ended_at > ?)", audit.UserId, audit.CreatedAt, audit.CreatedAt, audit.CreatedAt).Order("id DESC").Limit(1).Find(&grant)
+			result := tx.Unscoped().Where("user_id = ? AND starts_at <= ? AND expires_at > ? AND (ended_at = 0 OR ended_at > ?)", audit.UserId, audit.CreatedAt, audit.CreatedAt, audit.CreatedAt).Order("id DESC").Limit(1).Find(&grant)
 			if result.Error != nil {
 				return result.Error
 			}

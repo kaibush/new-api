@@ -214,6 +214,25 @@ func EndExemption(admin bool) gin.HandlerFunc {
 	}
 }
 
+func DeleteExemptionRecord(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		filterResult(c, nil, model.ErrInvalidExemption)
+		return
+	}
+	result := model.DB.WithContext(c.Request.Context()).Where("state <> ? OR expires_at <= ?", "active", time.Now().Unix()).Delete(&model.FilterExemption{}, id)
+	if result.Error != nil {
+		filterResult(c, nil, result.Error)
+		return
+	}
+	if result.RowsAffected == 0 {
+		common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage("No completed exemption to delete"))
+		return
+	}
+	recordManageAudit(c, "input_audit.exemption_deleted", map[string]any{"record_id": id})
+	filterResult(c, nil, nil)
+}
+
 func ManageExemptionBans(c *gin.Context) {
 	db := model.DB.WithContext(c.Request.Context())
 	if c.Request.Method == http.MethodGet {
