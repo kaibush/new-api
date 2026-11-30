@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 
 import type { NavGroup, NavItem } from '@/components/layout/types'
+import type { ChatPreset } from '@/features/chat/lib/chat-links'
 import { ROLE } from '@/lib/roles'
 import {
   BUILTIN_SIDEBAR_GROUPS,
@@ -57,6 +58,8 @@ export type SidebarLayoutConfig = {
 }
 
 export type SidebarRuntimeContext = {
+  chatPresets: ChatPreset[]
+  serverAddress: string
   communityEnabled: boolean
   communityName?: string
   ticketsEnabled: boolean
@@ -90,7 +93,7 @@ export function sanitizeSidebarAliasInput(raw: unknown): string {
   let cleaned = ''
   for (const ch of raw) {
     const code = ch.charCodeAt(0)
-    if (code >= 0x20 && code !== 0x7f) {
+    if (code >= 0x20 && (code < 0x7f || code > 0x9f)) {
       cleaned += ch
     }
   }
@@ -163,7 +166,10 @@ export function enforceSidebarLayoutInvariants(
         hasLocked = true
       }
     }
-    if (hasLocked) {
+    if (hasLocked && !group.enabled) {
+      for (const item of group.items) {
+        item.enabled = Boolean(SIDEBAR_ITEM_MAP[item.id].lockEnabled)
+      }
       group.enabled = true
     }
   }
@@ -183,7 +189,7 @@ function appendMissingBuiltinItems(
   for (const def of SIDEBAR_ITEM_REGISTRY) {
     if (seenItems.has(def.id)) continue
     let targetGroup = result.find((group) => group.id === def.defaultGroupId)
-    if (!targetGroup) {
+    if (!targetGroup && result.length < MAX_SIDEBAR_GROUPS) {
       targetGroup = {
         id: def.defaultGroupId,
         enabled: true,
@@ -191,6 +197,7 @@ function appendMissingBuiltinItems(
       }
       result.push(targetGroup)
     }
+    targetGroup ??= result.find((group) => group.enabled) ?? result[0]
     targetGroup.items.push({
       id: def.id,
       enabled: def.defaultEnabled,
@@ -277,15 +284,8 @@ function resolveLegacyItemEnabled(
   if (!v1Section) {
     return def.defaultEnabled
   }
-  const presentKeys = def.legacyMappings
-    .map((mapping) => mapping.module)
-    .filter((moduleKey) => moduleKey in v1Section)
-
-  if (presentKeys.length === 0) {
-    return def.defaultEnabled
-  }
-  return presentKeys.some((moduleKey) =>
-    toBoolean(v1Section[moduleKey], def.defaultEnabled)
+  return def.legacyMappings.some(({ module }) =>
+    toBoolean(v1Section[module], def.defaultEnabled)
   )
 }
 
@@ -477,7 +477,7 @@ export function getSidebarItemDisplayTitle(
   return getSidebarItemDefaultTitle(item.id, runtime, role, t)
 }
 
-function isFeatureGateOpen(
+export function isSidebarFeatureAvailable(
   itemId: SidebarItemId,
   runtime: SidebarRuntimeContext
 ): boolean {
@@ -488,6 +488,7 @@ function isFeatureGateOpen(
   if (!gate) return true
   if (gate === 'community') return runtime.communityEnabled
   if (gate === 'tickets') return runtime.ticketsEnabled
+  if (gate === 'chat_presets') return runtime.chatPresets.length > 0
   return runtime.exemptionVisible
 }
 
@@ -502,7 +503,7 @@ function buildNavItem(
   if (def.requiredRole !== undefined && role < def.requiredRole) {
     return null
   }
-  if (!isFeatureGateOpen(item.id, runtime)) {
+  if (!isSidebarFeatureAvailable(item.id, runtime)) {
     return null
   }
 
@@ -514,6 +515,8 @@ function buildNavItem(
       title,
       icon: def.icon,
       type: 'chat-presets',
+      presets: runtime.chatPresets,
+      serverAddress: runtime.serverAddress,
       requiredRole: def.requiredRole,
     }
   }

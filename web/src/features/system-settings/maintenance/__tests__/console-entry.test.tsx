@@ -23,7 +23,16 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -35,11 +44,13 @@ import {
   resolveConsoleLanding,
 } from '@/lib/console-landing'
 import { ROLE } from '@/lib/roles'
+import { updateSidebarItemAlias } from '@/lib/sidebar-modules'
 import { Route as ConsoleRoute } from '@/routes/_authenticated/dashboard/index'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { parseSidebarLayout, serializeSidebarLayout } from '../config'
+import { useSidebarEditorHistory } from '../sidebar-editor/use-sidebar-editor-history'
 import { SidebarModulesSection } from '../sidebar-modules-section'
 
 let client: QueryClient
@@ -94,6 +105,9 @@ it('saves community as the default console destination together with v2 layout',
   renderSettings(true)
   const select = screen.getByRole('combobox', { name: 'Default console page' })
   await user.selectOptions(select, '/community')
+  expect(
+    screen.getByRole('button', { name: 'Community chat', current: 'page' })
+  ).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Save sidebar modules' }))
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
   const request = put.mock.calls[0][1] as { key: string; value: string }
@@ -142,9 +156,12 @@ it('supports custom group creation, cross-group item move, menu alias live previ
 
   // Add a custom group
   const newGroupInput = screen.getByLabelText('Add custom group')
+  await user.click(screen.getByRole('switch', { name: 'API Keys' }))
   await user.type(newGroupInput, 'AI Studio')
   await user.click(screen.getByRole('button', { name: 'Add group' }))
   expect(screen.getByTestId('sidebar-group-card-custom_1')).toBeInTheDocument()
+  expect(newGroupInput).toHaveValue('')
+  expect(screen.getByLabelText('Display alias')).toHaveValue('AI Studio')
 
   // Select Playground item and set alias + move to custom group
   await user.click(
@@ -229,6 +246,122 @@ it('retains the selected destination when saving fails', async () => {
   ).toHaveValue('/community')
 })
 
+it('keeps newer draft edits when the saved layout is refetched', () => {
+  const original = parseSidebarLayout('')
+  const saved = updateSidebarItemAlias(original, 'keys', 'Tokens')
+  const { result, rerender } = renderHook(
+    (layout) => useSidebarEditorHistory(layout, serializeSidebarLayout(layout)),
+    { initialProps: original }
+  )
+  act(() => result.current.commit(() => saved))
+  const edited = updateSidebarItemAlias(saved, 'keys', 'My tokens')
+  act(() => result.current.commit(() => edited))
+  rerender(saved)
+  expect(result.current.layout).toEqual(edited)
+  expect(result.current.isDirty).toBe(true)
+  act(() => result.current.undo())
+  expect(result.current.isDirty).toBe(false)
+})
+
+it('previews only configured chat presets and hides their otherwise empty group', async () => {
+  const user = userEvent.setup()
+  renderSettings(
+    false,
+    JSON.stringify({
+      version: 2,
+      groups: [
+        {
+          id: 'clients',
+          alias: 'My clients',
+          enabled: true,
+          items: [{ id: 'chat_presets', alias: 'Chat apps', enabled: true }],
+        },
+      ],
+    })
+  )
+  const preview = within(screen.getByRole('region', { name: 'Live preview' }))
+  expect(preview.queryByText('My clients')).not.toBeInTheDocument()
+  await user.click(
+    preview.getByRole('switch', { name: 'Include dynamic modules' })
+  )
+  expect(preview.getByText('My clients')).toBeVisible()
+  await user.click(
+    preview.getByRole('switch', { name: 'Include dynamic modules' })
+  )
+  client.setQueryData<Record<string, unknown>>(['status'], (status) => ({
+    ...status,
+    chats: [{ WebApp: 'https://example.com' }, { OtherApp: 'fluent://' }],
+  }))
+  await user.click(await preview.findByRole('button', { name: 'Chat apps' }))
+  expect(preview.getByText('WebApp')).toBeVisible()
+  expect(preview.queryByText('OtherApp')).not.toBeInTheDocument()
+})
+
+it('moves an item only on a valid drop and leaves groups it passed over unchanged', async () => {
+  const user = userEvent.setup()
+  renderSettings(false, '{"console":{"enabled":false}}')
+  const admin = screen.getByTestId('sidebar-group-card-admin')
+  const consoleGroup = screen.getByTestId('sidebar-group-card-console')
+  const personal = screen.getByTestId('sidebar-group-card-personal')
+  const row = screen.getByTestId('sidebar-item-row-system_settings')
+  const handle = within(row).getByRole('button', {
+    name: 'Drag System Settings',
+  })
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 90, 20)
+  )
+  vi.spyOn(consoleGroup, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 50, 90, 20)
+  )
+  vi.spyOn(personal, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 100, 90, 20)
+  )
+  for (const dropY of [200, 110]) {
+    fireEvent.pointerDown(handle, {
+      isPrimary: true,
+      button: 0,
+      clientX: 10,
+      clientY: 10,
+    })
+    fireEvent.pointerMove(document, { clientX: 10, clientY: 20 })
+    fireEvent.pointerMove(document, { clientX: 10, clientY: 60 })
+    fireEvent.pointerMove(document, { clientX: 10, clientY: dropY })
+    fireEvent.pointerUp(document, { clientX: 10, clientY: dropY })
+    expect(
+      within(consoleGroup).getByRole('switch', { name: 'Toggle group General' })
+    ).not.toBeChecked()
+    expect(
+      within(dropY === 200 ? admin : personal).getByTestId(
+        'sidebar-item-row-system_settings'
+      )
+    ).toBeInTheDocument()
+  }
+  await user.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(
+    within(admin).getByTestId('sidebar-item-row-system_settings')
+  ).toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Save sidebar modules' })
+  ).toBeDisabled()
+})
+
+it('applies the same Unicode alias limit when editing and saving', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  renderSettings(false)
+  const alias = screen.getByLabelText('Menu display alias')
+  await user.click(alias)
+  await user.paste(`\u0080${'🌟'.repeat(33)}`)
+  expect(alias).toHaveValue('🌟'.repeat(32))
+  await user.click(screen.getByRole('button', { name: 'Save sidebar modules' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const saved = (put.mock.calls[0][1] as { value: string }).value
+  expect(saved).toContain('🌟'.repeat(32))
+  expect(saved).not.toContain('\u0080')
+})
+
 it.each([
   '',
   'null',
@@ -300,6 +433,13 @@ it('limits administrative destinations by role and uses a reachable fallback if 
 })
 
 it('allows the combined task logs destination while either legacy task flag is enabled', () => {
+  expect(
+    resolveConsoleLanding(
+      '{"default_page":"/usage-logs/task","console":{"task":false}}',
+      { role: ROLE.USER },
+      false
+    )
+  ).toBe('/usage-logs/task')
   const config = JSON.stringify({
     default_page: '/usage-logs/task',
     console: { enabled: true, task: false, midjourney: true },
@@ -339,6 +479,20 @@ it('refreshes invalidated settings before resolving console entry and reuses fre
   get.mockRejectedValueOnce(new Error('chat unavailable'))
   expect(await getConsoleLandingForGuard(client, { role: ROLE.USER })).toBe(
     '/dashboard/overview'
+  )
+})
+
+it('checks community availability when it is the first visible fallback', async () => {
+  client.setQueryData(['status'], {
+    SidebarModulesAdmin: '{"console":{"detail":false}}',
+  })
+  client.setQueryData(['community-status'], { enabled: true })
+  expect(await getConsoleLandingForGuard(client, { role: ROLE.USER })).toBe(
+    '/community'
+  )
+  client.setQueryData(['community-status'], { enabled: false })
+  expect(await getConsoleLandingForGuard(client, { role: ROLE.USER })).toBe(
+    '/playground'
   )
 })
 

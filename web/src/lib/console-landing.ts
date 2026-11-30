@@ -21,7 +21,6 @@ import type { QueryClient } from '@tanstack/react-query'
 import { getChatStatus } from '@/features/community/api'
 import { ROLE } from '@/lib/roles'
 import {
-  isSidebarItemEnabledInLayout,
   parseSidebarLayout,
   type SidebarLayoutConfig,
 } from '@/lib/sidebar-modules'
@@ -112,7 +111,18 @@ export function resolveConsoleLanding(
   user: ConsoleNavigationUser | null | undefined,
   communityEnabled: boolean
 ): ConsoleLandingPage {
-  const layout = parseSidebarLayout(raw)
+  return resolveConsoleLandingFromLayout(
+    parseSidebarLayout(raw),
+    user,
+    communityEnabled
+  )
+}
+
+export function resolveConsoleLandingFromLayout(
+  layout: SidebarLayoutConfig,
+  user: ConsoleNavigationUser | null | undefined,
+  communityEnabled: boolean
+): ConsoleLandingPage {
   const pages = getAvailableConsolePagesFromLayout(
     layout,
     user,
@@ -125,12 +135,7 @@ export function resolveConsoleLanding(
   const defaultPage = pages.find((page) => page.url === DEFAULT_CONSOLE_PAGE)
   if (defaultPage) return defaultPage.url
 
-  if (pages.length > 0) return pages[0].url
-
-  if (isSidebarItemEnabledInLayout(layout, 'profile')) {
-    return '/profile'
-  }
-  return '/profile'
+  return pages[0]?.url ?? '/profile'
 }
 
 // The generic console entry waits for fresh settings; explicit page URLs keep
@@ -146,17 +151,19 @@ export async function getConsoleLandingForGuard(
     typeof status?.SidebarModulesAdmin === 'string'
       ? status.SidebarModulesAdmin
       : undefined
-  let communityEnabled = false
-  if (parseConsoleDefaultPage(raw) === '/community') {
-    const community = await queryClient
-      .fetchQuery({
-        queryKey: ['community-status'],
-        queryFn: getChatStatus,
-        staleTime: 30_000,
-        retry: false,
-      })
-      .catch(() => null)
-    communityEnabled = community?.enabled === true
-  }
-  return resolveConsoleLanding(raw, user, communityEnabled)
+  const layout = parseSidebarLayout(raw)
+  const candidate = resolveConsoleLandingFromLayout(layout, user, true)
+  if (candidate !== '/community') return candidate
+
+  const community = await queryClient
+    .fetchQuery({
+      queryKey: ['community-status'],
+      queryFn: getChatStatus,
+      staleTime: 30_000,
+      retry: false,
+    })
+    .catch(() => null)
+  return community?.enabled === true
+    ? candidate
+    : resolveConsoleLandingFromLayout(layout, user, false)
 }

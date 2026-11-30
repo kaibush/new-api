@@ -229,6 +229,44 @@ describe('legacy v1 configuration compatibility and single-layer admin authority
 })
 
 describe('v2 low-code layout ordering, cross-group moves, and aliases', () => {
+  it('keeps hidden admin entries hidden when publishing a legacy layout', () => {
+    const layout = parseSidebarLayout('{"admin":{"enabled":false}}')
+    const published = serializeSidebarLayout(
+      updateSidebarItemAlias(layout, 'profile', 'Account')
+    )
+    const { result } = sidebarFor(published, ROLE.SUPER_ADMIN)
+    expect(
+      result.current
+        .find((group) => group.id === 'admin')
+        ?.items.map((item) => item.id)
+    ).toEqual(['system_settings'])
+  })
+
+  it('treats prototype names as ordinary custom group IDs, never as built-in item IDs', () => {
+    const parsed = parseSidebarLayout(
+      JSON.stringify({
+        version: 2,
+        groups: [
+          {
+            id: 'constructor',
+            alias: 'Tools',
+            enabled: true,
+            items: [
+              { id: 'toString', enabled: true },
+              { id: 'keys', enabled: true },
+            ],
+          },
+        ],
+      })
+    )
+    expect(parsed.groups[0]).toEqual({
+      id: 'constructor',
+      alias: 'Tools',
+      enabled: true,
+      items: [{ id: 'keys', enabled: true }],
+    })
+  })
+
   it('applies custom group order, cross-group moves, display aliases, and role filtering', () => {
     let layout = createDefaultSidebarLayout()
     const created = addCustomSidebarGroup(layout, 'AI Workspace')
@@ -311,5 +349,22 @@ describe('v2 low-code layout ordering, cross-group moves, and aliases', () => {
     expect(allIds).toContain('playground')
     expect(allIds).toContain('overview')
     expect(allIds).toContain('system_settings')
+  })
+
+  it('keeps all configured groups publishable when reconciling a full layout', () => {
+    const groups = Array.from({ length: 20 }, (_, index) => ({
+      id: `custom_${index}`,
+      alias: `Group ${index}`,
+      enabled: true,
+      items: [],
+    }))
+    const parsed = parseSidebarLayout(JSON.stringify({ version: 2, groups }))
+    expect(parsed.groups.map((group) => group.id)).toEqual(
+      groups.map((group) => group.id)
+    )
+    expect(
+      parsed.groups.flatMap((group) => group.items.map((item) => item.id))
+    ).toContain('system_settings')
+    expect(parseSidebarLayout(serializeSidebarLayout(parsed))).toEqual(parsed)
   })
 })

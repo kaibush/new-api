@@ -62,13 +62,18 @@ export function CommandMenu(props: {
           <ScrollArea className='h-72 pe-1'>
             <CommandEmpty>{t('No results found.')}</CommandEmpty>
             {navGroups.map((group) => (
-              <CommandGroup key={group.id || group.title} heading={group.title}>
+              <CommandGroup
+                key={group.id || group.title}
+                value={`nav:${group.id ?? group.title}`}
+                heading={group.title}
+              >
                 {group.items.map((navItem) => {
                   if (navItem.url) {
                     return (
                       <CommandItem
                         key={navItem.url}
-                        value={navItem.title}
+                        value={navItem.url}
+                        keywords={[navItem.title]}
                         onSelect={() => {
                           runCommand(() => navigate({ to: navItem.url }))
                         }}
@@ -83,8 +88,9 @@ export function CommandMenu(props: {
 
                   return navItem.items?.map((subItem) => (
                     <CommandItem
-                      key={`${navItem.title}-${subItem.url}`}
-                      value={`${navItem.title}-${subItem.url}`}
+                      key={subItem.url}
+                      value={subItem.url}
+                      keywords={[navItem.title, subItem.title]}
                       onSelect={() => {
                         runCommand(() => navigate({ to: subItem.url }))
                       }}

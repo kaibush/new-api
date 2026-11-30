@@ -46,11 +46,18 @@ export function useSidebarEditorHistory(
 
   useEffect(() => {
     if (lastSyncedRef.current === initialSerialized) return
+    const previousBaseline = lastSyncedRef.current
     lastSyncedRef.current = initialSerialized
-    setHistory({
-      past: [],
-      present: cloneSidebarLayout(initialLayout),
-      future: [],
+    setHistory((current) => {
+      const draft = serializeSidebarLayout(current.present)
+      if (draft !== previousBaseline && draft !== initialSerialized) {
+        return current
+      }
+      return {
+        past: [],
+        present: cloneSidebarLayout(initialLayout),
+        future: [],
+      }
     })
   }, [initialLayout, initialSerialized])
 

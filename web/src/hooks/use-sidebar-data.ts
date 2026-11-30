@@ -21,6 +21,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
+import { useChatPresets } from '@/features/chat/hooks/use-chat-presets'
 import { getChatStatus } from '@/features/community/api'
 import {
   exemptionRequest,
@@ -41,6 +42,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 export function useSidebarRuntimeContext(): SidebarRuntimeContext {
   const userID = useAuthStore((s) => s.auth.user?.id)
+  const { chatPresets, serverAddress } = useChatPresets()
   const tickets = useQuery({ ...ticketSettingsQuery, enabled: Boolean(userID) })
   const showExemptions = useIsSidebarModuleVisible('/filter-exemption')
   const exemptions = useQuery({
@@ -55,11 +57,14 @@ export function useSidebarRuntimeContext(): SidebarRuntimeContext {
     queryKey: ['community-status'],
     queryFn: getChatStatus,
     enabled: Boolean(userID),
+    staleTime: 30_000,
     refetchInterval: 30000,
   })
 
   return useMemo<SidebarRuntimeContext>(
     () => ({
+      chatPresets: chatPresets.filter((preset) => preset.type !== 'fluent'),
+      serverAddress,
       communityEnabled: community.data?.enabled === true,
       communityName: community.data?.name || undefined,
       ticketsEnabled: tickets.data?.enabled === true && !tickets.isError,
@@ -70,6 +75,8 @@ export function useSidebarRuntimeContext(): SidebarRuntimeContext {
           exemptions.data?.state === 'banned'),
     }),
     [
+      chatPresets,
+      serverAddress,
       community.data?.enabled,
       community.data?.name,
       tickets.data?.enabled,

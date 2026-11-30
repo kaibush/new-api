@@ -114,7 +114,12 @@ export function SidebarInspectorPanel(props: SidebarInspectorPanelProps) {
     }
   }
 
-  if (!props.selection) {
+  const selection = props.selection
+  const groupIndex =
+    selection?.kind === 'group'
+      ? props.layout.groups.findIndex((group) => group.id === selection.groupId)
+      : -1
+  if (!selection || (selection.kind === 'group' && groupIndex === -1)) {
     return (
       <div className='bg-card flex flex-col gap-3 rounded-xl border p-4'>
         <div className='flex items-center gap-2'>
@@ -162,13 +167,8 @@ export function SidebarInspectorPanel(props: SidebarInspectorPanelProps) {
     )
   }
 
-  if (props.selection.kind === 'group') {
-    const selectedGroupId = props.selection.groupId
-    const groupIndex = props.layout.groups.findIndex(
-      (g) => g.id === selectedGroupId
-    )
-    const group = groupIndex >= 0 ? props.layout.groups[groupIndex] : null
-    if (!group) return null
+  if (selection.kind === 'group') {
+    const group = props.layout.groups[groupIndex]
 
     const isBuiltin = isBuiltinSidebarGroupId(group.id)
     const defaultTitle = getSidebarGroupDefaultTitle(group.id, t)
@@ -214,7 +214,6 @@ export function SidebarInspectorPanel(props: SidebarInspectorPanelProps) {
             <Input
               id='sidebar-group-alias'
               value={aliasValue}
-              maxLength={MAX_SIDEBAR_ALIAS_LENGTH}
               disabled={props.disabled}
               placeholder={isBuiltin ? defaultTitle : t('Enter group name')}
               onChange={(event) =>
@@ -314,7 +313,7 @@ export function SidebarInspectorPanel(props: SidebarInspectorPanelProps) {
     )
   }
 
-  const location = findSidebarItemLocation(props.layout, props.selection.itemId)
+  const location = findSidebarItemLocation(props.layout, selection.itemId)
   if (!location) return null
 
   const { group, item, itemIndex } = location
@@ -376,7 +375,6 @@ export function SidebarInspectorPanel(props: SidebarInspectorPanelProps) {
           <Input
             id='sidebar-item-alias'
             value={aliasValue}
-            maxLength={MAX_SIDEBAR_ALIAS_LENGTH}
             disabled={props.disabled}
             placeholder={defaultTitle}
             onChange={(event) =>

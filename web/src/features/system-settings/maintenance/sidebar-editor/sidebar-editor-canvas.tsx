@@ -29,7 +29,6 @@ import {
   useSensors,
   type CollisionDetection,
   type DragEndEvent,
-  type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core'
 import {
@@ -67,6 +66,7 @@ import {
   getSidebarItemDefaultTitle,
   getSidebarItemDisplayTitle,
   groupContainsLockedItem,
+  isSidebarFeatureAvailable,
   moveSidebarItem,
   reorderSidebarGroups,
   type SidebarLayoutConfig,
@@ -104,17 +104,6 @@ type SidebarEditorCanvasProps = {
   onRequestDeleteGroup: (groupId: string) => void
 }
 
-function isDynamicItemInactive(
-  itemId: SidebarItemId,
-  runtime: SidebarRuntimeContext
-): boolean {
-  const gate = SIDEBAR_ITEM_MAP[itemId].featureGate
-  if (!gate) return false
-  if (gate === 'community') return !runtime.communityEnabled
-  if (gate === 'tickets') return !runtime.ticketsEnabled
-  return !runtime.exemptionVisible
-}
-
 function SortableItemRow(props: {
   item: SidebarLayoutItem
   groupEnabled: boolean
@@ -141,7 +130,7 @@ function SortableItemRow(props: {
     t
   )
   const hasAlias = Boolean(props.item.alias)
-  const dynamicOff = isDynamicItemInactive(props.item.id, props.runtime)
+  const dynamicOff = !isSidebarFeatureAvailable(props.item.id, props.runtime)
 
   const {
     attributes,
@@ -150,6 +139,7 @@ function SortableItemRow(props: {
     transform,
     transition,
     isDragging,
+    isOver,
   } = useSortable({
     id: toItemDragId(props.item.id),
     disabled: props.dragDisabled || props.disabled,
@@ -171,6 +161,7 @@ function SortableItemRow(props: {
           ? 'border-primary/60 bg-primary/[0.04] ring-primary/20 ring-1'
           : 'hover:border-border/80 hover:bg-muted/30',
         (!props.groupEnabled || !props.item.enabled) && 'opacity-55',
+        isOver && !isDragging && 'border-primary',
         isDragging && 'opacity-30 shadow-none'
       )}
     >
@@ -486,14 +477,11 @@ function SortableGroupCard(props: {
 export function SidebarEditorCanvas(props: SidebarEditorCanvasProps) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
-  const [collapsedGroups, setCollapsedGroups] = useState<
-    Record<string, boolean>
-  >({})
+  const [collapsedGroups, setCollapsedGroups] = useState(
+    () => new Set<string>()
+  )
   const [activeDragId, setActiveDragId] = useState<string | null>(null)
-  const [draggingLayout, setDraggingLayout] =
-    useState<SidebarLayoutConfig | null>(null)
-
-  const displayLayout = draggingLayout ?? props.layout
+  const displayLayout = props.layout
   const trimmedSearch = search.trim().toLowerCase()
   const isFiltering = trimmedSearch.length > 0
 
@@ -508,18 +496,22 @@ export function SidebarEditorCanvas(props: SidebarEditorCanvasProps) {
       const groupContainers = args.droppableContainers.filter(
         (container) => parseDragId(String(container.id))?.kind === 'group'
       )
-      return closestCenter({ ...args, droppableContainers: groupContainers })
+      const detect = args.pointerCoordinates ? pointerWithin : closestCenter
+      return detect({ ...args, droppableContainers: groupContainers })
     }
 
     const itemContainers = args.droppableContainers.filter((container) => {
       const parsed = parseDragId(String(container.id))
       return parsed?.kind === 'item' || parsed?.kind === 'dropzone'
     })
-    const pointerHits = pointerWithin({
-      ...args,
-      droppableContainers: itemContainers,
-    })
-    if (pointerHits.length > 0) return pointerHits
+    if (args.pointerCoordinates) {
+      const hits = pointerWithin(args)
+      const target =
+        hits.find((hit) => parseDragId(String(hit.id))?.kind === 'item') ??
+        hits.find((hit) => parseDragId(String(hit.id))?.kind === 'dropzone') ??
+        hits[0]
+      return target ? [target] : []
+    }
     return closestCorners({ ...args, droppableContainers: itemContainers })
   }, [])
 
@@ -529,7 +521,6 @@ export function SidebarEditorCanvas(props: SidebarEditorCanvasProps) {
       setActiveDragId(id)
       const parsed = parseDragId(id)
       if (parsed?.kind === 'item') {
-        setDraggingLayout(props.layout)
         props.onSelect({ kind: 'item', itemId: parsed.id })
       } else if (parsed?.kind === 'group') {
         props.onSelect({ kind: 'group', groupId: parsed.id })
@@ -537,42 +528,6 @@ export function SidebarEditorCanvas(props: SidebarEditorCanvasProps) {
     },
     [props]
   )
-
-  const handleDragOver = useCallback((event: DragOverEvent) => {
-    const { active, over } = event
-    if (!over) return
-    const parsedActive = parseDragId(String(active.id))
-    const parsedOver = parseDragId(String(over.id))
-    if (!parsedActive || parsedActive.kind !== 'item' || !parsedOver) return
-
-    setDraggingLayout((current) => {
-      if (!current) return current
-      const sourceLoc = findSidebarItemLocation(current, parsedActive.id)
-      if (!sourceLoc) return current
-
-      let targetGroupId: string | null = null
-      let targetIndex: number | undefined
-
-      if (parsedOver.kind === 'dropzone' || parsedOver.kind === 'group') {
-        targetGroupId = parsedOver.id
-      } else if (parsedOver.kind === 'item') {
-        const overLoc = findSidebarItemLocation(current, parsedOver.id)
-        if (!overLoc) return current
-        targetGroupId = overLoc.group.id
-        targetIndex = overLoc.itemIndex
-      }
-
-      if (!targetGroupId) return current
-      if (
-        sourceLoc.group.id === targetGroupId &&
-        (targetIndex === undefined || sourceLoc.itemIndex === targetIndex)
-      ) {
-        return current
-      }
-
-      return moveSidebarItem(current, parsedActive.id, targetGroupId, targetIndex)
-    })
-  }, [])
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -592,38 +547,56 @@ export function SidebarEditorCanvas(props: SidebarEditorCanvasProps) {
             reorderSidebarGroups(current, fromIdx, toIdx)
           )
         }
-      } else if (parsedActive?.kind === 'item' && draggingLayout) {
-        const finalLayout = draggingLayout
-        props.onCommitLayout(() => finalLayout)
+      } else if (
+        parsedActive?.kind === 'item' &&
+        parsedOver &&
+        over &&
+        active.id !== over.id
+      ) {
+        const dragged = active.rect.current.translated
+        const belowTarget =
+          dragged &&
+          dragged.top + dragged.height / 2 >
+            over.rect.top + over.rect.height / 2
+        props.onCommitLayout((current) => {
+          if (parsedOver.kind !== 'item') {
+            return moveSidebarItem(current, parsedActive.id, parsedOver.id)
+          }
+          const target = findSidebarItemLocation(current, parsedOver.id)
+          if (!target) return current
+          const insertAfter =
+            belowTarget &&
+            !target.group.items.some((item) => item.id === parsedActive.id)
+          return moveSidebarItem(
+            current,
+            parsedActive.id,
+            target.group.id,
+            target.itemIndex + (insertAfter ? 1 : 0)
+          )
+        })
       }
 
       setActiveDragId(null)
-      setDraggingLayout(null)
     },
-    [draggingLayout, props]
+    [props]
   )
 
   const handleDragCancel = useCallback(() => {
     setActiveDragId(null)
-    setDraggingLayout(null)
   }, [])
 
   const allCollapsed = useMemo(
     () =>
       displayLayout.groups.length > 0 &&
-      displayLayout.groups.every((group) => collapsedGroups[group.id]),
+      displayLayout.groups.every((group) => collapsedGroups.has(group.id)),
     [displayLayout.groups, collapsedGroups]
   )
 
   const toggleAllCollapsed = () => {
     if (allCollapsed) {
-      setCollapsedGroups({})
+      setCollapsedGroups(new Set())
     } else {
-      const next: Record<string, boolean> = {}
-      for (const group of displayLayout.groups) {
-        next[group.id] = true
-      }
-      setCollapsedGroups(next)
+      setCollapsedGroups(new Set(displayLayout.groups.map((group) => group.id)))
     }
   }
 
@@ -712,7 +685,6 @@ export function SidebarEditorCanvas(props: SidebarEditorCanvasProps) {
         sensors={sensors}
         collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
-        onDragOver={handleDragOver}
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
       >
@@ -748,16 +720,17 @@ export function SidebarEditorCanvas(props: SidebarEditorCanvasProps) {
                   groupIndex={groupIndex}
                   groupCount={displayLayout.groups.length}
                   filteredItems={filteredItems}
-                  collapsed={Boolean(collapsedGroups[group.id]) && !isFiltering}
+                  collapsed={collapsedGroups.has(group.id) && !isFiltering}
                   isFiltering={isFiltering}
                   selection={props.selection}
                   runtime={props.runtime}
                   disabled={props.disabled}
                   onToggleCollapse={() =>
-                    setCollapsedGroups((prev) => ({
-                      ...prev,
-                      [group.id]: !prev[group.id],
-                    }))
+                    setCollapsedGroups((prev) => {
+                      const next = new Set(prev)
+                      if (!next.delete(group.id)) next.add(group.id)
+                      return next
+                    })
                   }
                   onSelect={props.onSelect}
                   onToggleGroup={(enabled) =>

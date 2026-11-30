@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -29,6 +30,11 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { Search } from '@/components/search'
+import {
+  createDefaultSidebarLayout,
+  serializeSidebarLayout,
+  updateSidebarItemAlias,
+} from '@/lib/sidebar-modules'
 
 import { SearchProvider } from '../search-provider'
 
@@ -64,7 +70,20 @@ function SearchLayout() {
   )
 }
 
-it('opens search with a button or shortcut, navigates, and closes the command menu', async () => {
+it('opens search, navigates between identically aliased commands by keyboard, and closes the menu', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const layout = updateSidebarItemAlias(
+    createDefaultSidebarLayout(),
+    'keys',
+    'Shortcut'
+  )
+  client.setQueryData(['status'], {
+    SidebarModulesAdmin: serializeSidebarLayout(
+      updateSidebarItemAlias(layout, 'wallet', 'Shortcut')
+    ),
+  })
   const root = createRootRoute({ component: SearchLayout })
   const routeTree = root.addChildren([
     createRoute({
@@ -74,8 +93,8 @@ it('opens search with a button or shortcut, navigates, and closes the command me
     }),
     createRoute({
       getParentRoute: () => root,
-      path: '/keys',
-      component: () => <h1>Keys destination</h1>,
+      path: '/wallet',
+      component: () => <h1>Wallet destination</h1>,
     }),
   ])
   const router = createRouter({
@@ -83,13 +102,18 @@ it('opens search with a button or shortcut, navigates, and closes the command me
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   const user = userEvent.setup()
-  render(<RouterProvider router={router} />)
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
   await user.click(await screen.findByRole('button', { name: 'Search' }))
   const search = screen.getByPlaceholderText('Type a command or search...')
-  await user.type(search, 'API Keys')
-  await user.click(await screen.findByRole('option', { name: 'API Keys' }))
+  await user.type(search, 'Shortcut')
+  expect(screen.getAllByRole('option', { name: 'Shortcut' })).toHaveLength(2)
+  await user.keyboard('{ArrowDown}{Enter}')
   expect(
-    await screen.findByRole('heading', { name: 'Keys destination' })
+    await screen.findByRole('heading', { name: 'Wallet destination' })
   ).toBeVisible()
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

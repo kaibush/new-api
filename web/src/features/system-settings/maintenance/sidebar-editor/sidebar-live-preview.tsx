@@ -43,13 +43,17 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { useStatus } from '@/hooks/use-status'
+import { resolveConsoleLandingFromLayout } from '@/lib/console-landing'
 import { ROLE } from '@/lib/roles'
 import {
   resolveSidebarNavGroups,
   type SidebarLayoutConfig,
   type SidebarRuntimeContext,
 } from '@/lib/sidebar-modules'
-import type { SidebarItemId } from '@/lib/sidebar-registry'
+import {
+  SIDEBAR_URL_TO_ITEM_ID,
+  type SidebarItemId,
+} from '@/lib/sidebar-registry'
 import { cn } from '@/lib/utils'
 
 import type { SidebarEditorSelection } from './types'
@@ -77,17 +81,21 @@ function PreviewNavRow(props: {
   onActivate: () => void
 }) {
   const Icon = props.item.icon
-  const hasChildren =
-    ('items' in props.item &&
-      Array.isArray(props.item.items) &&
-      props.item.items.length > 0) ||
-    ('type' in props.item && props.item.type === 'chat-presets')
+  const children =
+    props.item.type === 'chat-presets'
+      ? props.item.presets.map((preset) => ({
+          key: preset.id,
+          title: preset.name,
+        }))
+      : props.item.items?.map((sub) => ({ key: sub.url, title: sub.title }))
   const [open, setOpen] = useState(false)
 
   const buttonContent = (
     <button
       type='button'
       onClick={props.onActivate}
+      aria-label={props.item.title}
+      aria-current={props.active ? 'page' : undefined}
       className={cn(
         'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium transition-colors',
         props.collapsed && 'justify-center px-0',
@@ -100,7 +108,7 @@ function PreviewNavRow(props: {
       {!props.collapsed && (
         <>
           <span className='min-w-0 flex-1 truncate'>{props.item.title}</span>
-          {hasChildren && (
+          {Boolean(children?.length) && (
             <ChevronRight
               className={cn(
                 'text-muted-foreground size-3.5 shrink-0 transition-transform duration-150',
@@ -123,19 +131,15 @@ function PreviewNavRow(props: {
     )
   }
 
-  if (
-    'items' in props.item &&
-    Array.isArray(props.item.items) &&
-    props.item.items.length > 0
-  ) {
+  if (children?.length) {
     return (
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger render={buttonContent} />
         <CollapsibleContent>
           <div className='border-sidebar-border ms-3.5 mt-0.5 flex flex-col gap-0.5 border-s ps-2.5'>
-            {props.item.items.map((sub) => (
+            {children.map((sub) => (
               <div
-                key={sub.url as string}
+                key={sub.key}
                 className='text-sidebar-foreground/80 truncate rounded-md px-2 py-1 text-xs'
               >
                 {sub.title}
@@ -155,8 +159,8 @@ export function SidebarLivePreview(props: SidebarLivePreviewProps) {
   const { status } = useStatus()
   const [roleKey, setRoleKey] = useState<PreviewRoleKey>('user')
   const [collapsed, setCollapsed] = useState(false)
-  const [showDynamic, setShowDynamic] = useState(true)
-  const [activePreviewId, setActivePreviewId] = useState<string>('overview')
+  const [showDynamic, setShowDynamic] = useState(false)
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null)
 
   const effectiveRuntime = useMemo<SidebarRuntimeContext>(
     () => ({
@@ -177,6 +181,17 @@ export function SidebarLivePreview(props: SidebarLivePreviewProps) {
     [props.layout, roleKey, effectiveRuntime, t]
   )
 
+  const landing = resolveConsoleLandingFromLayout(
+    props.layout,
+    { role: ROLE_VALUE_MAP[roleKey] },
+    showDynamic || props.runtime.communityEnabled
+  )
+  const activeId = navGroups.some((group) =>
+    group.items.some((item) => item.id === activePreviewId)
+  )
+    ? activePreviewId
+    : SIDEBAR_URL_TO_ITEM_ID[landing]
+
   const siteName =
     typeof status?.system_name === 'string' && status.system_name.trim()
       ? status.system_name
@@ -189,7 +204,10 @@ export function SidebarLivePreview(props: SidebarLivePreviewProps) {
 
   return (
     <TooltipProvider>
-      <div className='bg-card flex flex-col overflow-hidden rounded-xl border'>
+      <section
+        aria-label={t('Live preview')}
+        className='bg-card flex flex-col overflow-hidden rounded-xl border'
+      >
         <div className='flex items-center justify-between gap-2 border-b px-3.5 py-2.5'>
           <div className='flex min-w-0 items-center gap-2'>
             <Eye className='text-primary size-4 shrink-0' aria-hidden='true' />
@@ -243,7 +261,6 @@ export function SidebarLivePreview(props: SidebarLivePreviewProps) {
             </span>
             <Switch
               size='sm'
-              aria-label={t('Include dynamic modules')}
               checked={showDynamic}
               onCheckedChange={setShowDynamic}
             />
@@ -314,7 +331,7 @@ export function SidebarLivePreview(props: SidebarLivePreviewProps) {
                             props.selection?.kind === 'item' &&
                             props.selection.itemId === itemId
                           const isActive =
-                            Boolean(itemId) && activePreviewId === itemId
+                            Boolean(itemId) && activeId === itemId
                           return (
                             <PreviewNavRow
                               key={itemId ?? item.title}
@@ -338,7 +355,7 @@ export function SidebarLivePreview(props: SidebarLivePreviewProps) {
             </div>
           </div>
         </div>
-      </div>
+      </section>
     </TooltipProvider>
   )
 }

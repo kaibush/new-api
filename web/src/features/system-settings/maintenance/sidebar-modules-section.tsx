@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
 import { FolderPlus, Redo2, RotateCcw, Save, Undo2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -28,9 +27,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { getChatStatus } from '@/features/community/api'
-import { ticketSettingsQuery } from '@/features/tickets/api'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { useSidebarRuntimeContext } from '@/hooks/use-sidebar-data'
 import {
   CONSOLE_LANDING_PAGES,
   getAvailableConsolePagesFromLayout,
@@ -45,16 +43,15 @@ import {
   moveSidebarItem,
   removeCustomSidebarGroup,
   reorderSidebarGroups,
+  sanitizeSidebarAliasInput,
   toggleSidebarGroup,
   toggleSidebarItem,
   updateSidebarDefaultPage,
   updateSidebarGroupAlias,
   updateSidebarItemAlias,
   type SidebarLayoutConfig,
-  type SidebarRuntimeContext,
 } from '@/lib/sidebar-modules'
 import {
-  MAX_SIDEBAR_ALIAS_LENGTH,
   MAX_SIDEBAR_GROUPS,
   isBuiltinSidebarGroupId,
   type SidebarItemId,
@@ -82,15 +79,7 @@ export function SidebarModulesSection(props: SidebarModulesSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const user = useAuthStore((state) => state.auth.user)
-  const community = useQuery({
-    queryKey: ['community-status'],
-    queryFn: getChatStatus,
-    staleTime: 30_000,
-  })
-  const tickets = useQuery({
-    ...ticketSettingsQuery,
-    enabled: Boolean(user?.id),
-  })
+  const runtime = useSidebarRuntimeContext()
 
   const normalizedInitial = useMemo(
     () => enforceSidebarLayoutInvariants(props.layout),
@@ -118,31 +107,14 @@ export function SidebarModulesSection(props: SidebarModulesSectionProps) {
   const [mobileTab, setMobileTab] = useState<'canvas' | 'preview'>('canvas')
   const isCompactLayout = useMediaQuery('(max-width: 1023px)')
 
-  const runtime = useMemo<SidebarRuntimeContext>(
-    () => ({
-      communityEnabled: community.data?.enabled === true,
-      communityName: community.data?.name || undefined,
-      ticketsEnabled: tickets.data?.enabled === true && !tickets.isError,
-      ticketsName: tickets.data?.name || undefined,
-      exemptionVisible: true,
-    }),
-    [
-      community.data?.enabled,
-      community.data?.name,
-      tickets.data?.enabled,
-      tickets.data?.name,
-      tickets.isError,
-    ]
-  )
-
   const availablePages = useMemo(
     () =>
       getAvailableConsolePagesFromLayout(
         layout,
         { role: user?.role ?? ROLE.SUPER_ADMIN },
-        community.data?.enabled === true
+        runtime.communityEnabled
       ),
-    [layout, user?.role, community.data?.enabled]
+    [layout, user?.role, runtime.communityEnabled]
   )
 
   const stats = useMemo(() => {
@@ -189,18 +161,11 @@ export function SidebarModulesSection(props: SidebarModulesSectionProps) {
   }
 
   const handleAddGroup = () => {
-    const trimmed = newGroupName.trim()
-    if (!trimmed) return
-    let createdId: string | null = null
-    commit((current) => {
-      const result = addCustomSidebarGroup(current, trimmed)
-      createdId = result.groupId
-      return result.layout
-    })
-    if (createdId) {
-      setSelection({ kind: 'group', groupId: createdId })
-      setNewGroupName('')
-    }
+    const created = addCustomSidebarGroup(layout, newGroupName)
+    if (!created.groupId) return
+    commit(() => created.layout)
+    setSelection({ kind: 'group', groupId: created.groupId })
+    setNewGroupName('')
   }
 
   const handleRequestDeleteGroup = (groupId: string) => {
@@ -353,11 +318,10 @@ export function SidebarModulesSection(props: SidebarModulesSectionProps) {
             value={layout.default_page}
             disabled={updateOption.isPending}
             className='w-full'
-            onChange={(event) =>
-              commit((current) =>
-                updateSidebarDefaultPage(current, event.target.value)
-              )
-            }
+            onChange={(event) => {
+              const page = event.target.value
+              commit((current) => updateSidebarDefaultPage(current, page))
+            }}
           >
             {CONSOLE_LANDING_PAGES.map((page) => {
               const loc = findSidebarItemLocation(layout, page.itemId)
@@ -413,15 +377,16 @@ export function SidebarModulesSection(props: SidebarModulesSectionProps) {
               <Input
                 id='sidebar-new-group-name'
                 value={newGroupName}
-                maxLength={MAX_SIDEBAR_ALIAS_LENGTH}
                 disabled={
                   updateOption.isPending ||
                   layout.groups.length >= MAX_SIDEBAR_GROUPS
                 }
                 placeholder={t('New group name (e.g. AI Workspace)')}
-                onChange={(event) => setNewGroupName(event.target.value)}
+                onChange={(event) =>
+                  setNewGroupName(sanitizeSidebarAliasInput(event.target.value))
+                }
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                     event.preventDefault()
                     handleAddGroup()
                   }

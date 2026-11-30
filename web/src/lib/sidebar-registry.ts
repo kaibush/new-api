@@ -91,7 +91,11 @@ export const BUILTIN_SIDEBAR_GROUP_MAP: Record<
   admin: BUILTIN_SIDEBAR_GROUPS[3],
 }
 
-export type SidebarFeatureGate = 'community' | 'tickets' | 'filter_exemption'
+export type SidebarFeatureGate =
+  | 'community'
+  | 'tickets'
+  | 'filter_exemption'
+  | 'chat_presets'
 
 export type SidebarItemLegacyMapping = {
   section: BuiltinSidebarGroupId
@@ -191,6 +195,7 @@ export const SIDEBAR_ITEM_REGISTRY: readonly SidebarItemDefinition[] = [
     descriptionKey: 'Access previous conversations and start new ones.',
     icon: MessageSquare,
     type: 'chat-presets',
+    featureGate: 'chat_presets',
     defaultEnabled: true,
     legacyMappings: [{ section: 'chat', module: 'chat' }],
   },
@@ -537,11 +542,11 @@ export const SIDEBAR_URL_TO_ITEM_ID: Record<string, SidebarItemId> =
 export function isBuiltinSidebarGroupId(
   id: string
 ): id is BuiltinSidebarGroupId {
-  return id in BUILTIN_SIDEBAR_GROUP_MAP
+  return Object.hasOwn(BUILTIN_SIDEBAR_GROUP_MAP, id)
 }
 
 export function isSidebarItemId(id: string): id is SidebarItemId {
-  return id in SIDEBAR_ITEM_MAP
+  return Object.hasOwn(SIDEBAR_ITEM_MAP, id)
 }
 
 export function getLegacyMappedItemIds(
