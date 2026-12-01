@@ -211,6 +211,7 @@ export interface CheckinLeaderboardEntry {
 }
 export interface CheckinLeaderboard {
   enabled: boolean
+  mask_username?: boolean
   today?: string
   timezone?: string
   retention_days?: number

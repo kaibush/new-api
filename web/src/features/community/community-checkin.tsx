@@ -9,7 +9,7 @@ import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { getCheckinLeaderboard } from '@/features/checkin/api'
+import { checkinLeaderboardQueryOptions } from '@/features/checkin/api'
 import { CheckinLeaderboardPreview } from '@/features/checkin/components/leaderboard-preview'
 import { getCheckinStatus } from '@/features/profile/api'
 import { useStatus } from '@/hooks/use-status'
@@ -18,6 +18,7 @@ import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { statusQueryOptions } from '@/lib/status-query'
+import { useAuthStore } from '@/stores/auth-store'
 
 const CheckinCalendarCard = lazy(() =>
   import('@/features/profile/components/checkin-calendar-card').then(
@@ -36,6 +37,7 @@ export function CommunityCheckin(props: { showLeaderboard?: boolean } = {}) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { status, loading, error } = useStatus()
   const client = useQueryClient()
+  const viewerId = useAuthStore((state) => state.auth.user?.id)
   const [open, setOpen] = useState(false)
   const [leaderboardOpen, setLeaderboardOpen] = useState(false)
   const [justClaimed, setJustClaimed] = useState(false)
@@ -47,8 +49,7 @@ export function CommunityCheckin(props: { showLeaderboard?: boolean } = {}) {
     refetchInterval: 30000,
   })
   const leaderboard = useQuery({
-    queryKey: ['checkin-leaderboard'],
-    queryFn: getCheckinLeaderboard,
+    ...checkinLeaderboardQueryOptions(viewerId),
     enabled:
       status?.checkin_enabled === true && props.showLeaderboard !== false,
     staleTime: 30000,

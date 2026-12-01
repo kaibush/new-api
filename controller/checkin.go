@@ -104,7 +104,7 @@ func DoCheckin(c *gin.Context) {
 }
 
 func GetCheckinLeaderboard(c *gin.Context) {
-	result, err := model.GetCheckinLeaderboard(c.GetInt("id"))
+	result, err := model.GetCheckinLeaderboard(c.GetInt("id"), c.GetInt("role"), c.Query("unmask_names") == "true")
 	if err != nil {
 		common.ApiError(c, err)
 		return

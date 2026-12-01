@@ -10,11 +10,12 @@ import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
-import { getCheckinLeaderboard } from '@/features/checkin/api'
+import { checkinLeaderboardQueryOptions } from '@/features/checkin/api'
 import { CheckinLeaderboardPreview } from '@/features/checkin/components/leaderboard-preview'
 import { useStatus } from '@/hooks/use-status'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
 
 import type { BoardBlock } from './schema'
 
@@ -26,10 +27,10 @@ const Leaderboard = lazy(() =>
 export function BoardLeaderboard(props: { block?: BoardBlock }) {
   const { t, i18n } = useTranslation()
   const { status } = useStatus()
+  const viewerId = useAuthStore((state) => state.auth.user?.id)
   const [open, setOpen] = useState(false)
   const query = useQuery({
-    queryKey: ['checkin-leaderboard'],
-    queryFn: getCheckinLeaderboard,
+    ...checkinLeaderboardQueryOptions(viewerId),
     enabled: status?.checkin_enabled === true,
     staleTime: 30000,
   })

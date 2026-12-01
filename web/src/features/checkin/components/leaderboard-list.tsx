@@ -48,6 +48,7 @@ import {
 } from '../lib/leaderboard-utils'
 
 interface LeaderboardListProps {
+  showUsernames: boolean
   entries: DisplayLeaderboardEntry[]
   totalCount: number
   topQuota?: number
@@ -564,6 +565,16 @@ export function LeaderboardList(props: LeaderboardListProps) {
                             >
                               {name}
                             </p>
+                            {props.showUsernames &&
+                              entry.username &&
+                              entry.username !== name && (
+                                <span
+                                  className='text-muted-foreground truncate text-xs'
+                                  title={entry.username}
+                                >
+                                  {entry.username}
+                                </span>
+                              )}
                             {entry.isMe && (
                               <Badge
                                 variant='default'

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Award,
   BarChart3,
@@ -35,7 +35,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
@@ -43,14 +43,18 @@ import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
+import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
+import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { getCheckinLeaderboard } from '../api'
+import { checkinLeaderboardQueryOptions } from '../api'
 import { formatCheckinPercent } from '../format'
 import {
   buildDisplayEntries,
@@ -213,6 +217,11 @@ export function CheckinLeaderboard(props: CheckinLeaderboardProps = {}) {
   const shouldReduce = useReducedMotion()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const isDialog = props.mode === 'dialog'
+  const viewer = useAuthStore((state) => state.auth.user)
+  const isAdmin = (viewer?.role ?? ROLE.GUEST) >= ROLE.ADMIN
+  const [revealedFor, setRevealedFor] = useState<number | null>(null)
+  const revealNames = isAdmin && revealedFor === viewer?.id
+  const nameSwitchId = useId()
   const [tab, setTab] = useState<LeaderboardTab>(props.initialTab ?? 'today')
   const [searchQuery, setSearchQuery] = useState('')
   const [tierFilter, setTierFilter] = useState('')
@@ -233,9 +242,15 @@ export function CheckinLeaderboard(props: CheckinLeaderboardProps = {}) {
   const highlightTimerRef = useRef<number | null>(null)
   const lastLocateSignalRef = useRef(props.locateSignal ?? 0)
 
+  const queryClient = useQueryClient()
   const query = useQuery({
-    queryKey: ['checkin-leaderboard'],
-    queryFn: getCheckinLeaderboard,
+    ...checkinLeaderboardQueryOptions(viewer?.id, revealNames),
+    placeholderData: revealNames
+      ? () =>
+          queryClient.getQueryData(
+            checkinLeaderboardQueryOptions(viewer?.id).queryKey
+          )
+      : undefined,
     staleTime: 15000,
     refetchInterval: 30000,
   })
@@ -397,8 +412,27 @@ export function CheckinLeaderboard(props: CheckinLeaderboardProps = {}) {
     })
   }, [board])
 
+  const nameSwitch = isAdmin && (board?.mask_username || revealNames) && (
+    <Label htmlFor={nameSwitchId}>
+      <Switch
+        id={nameSwitchId}
+        size='sm'
+        checked={revealNames}
+        onCheckedChange={(checked) => {
+          setSearchQuery('')
+          setRevealedFor(checked && viewer ? viewer.id : null)
+        }}
+      />
+      {t('Show full usernames')}
+    </Label>
+  )
+
   if (query.isPending) return <LeaderboardSkeleton />
-  if (query.isError) return <ErrorState onRetry={() => void query.refetch()} />
+  if (query.isError) {
+    return (
+      <ErrorState action={nameSwitch} onRetry={() => void query.refetch()} />
+    )
+  }
   if (!board?.enabled) {
     return (
       <EmptyState
@@ -798,7 +832,7 @@ export function CheckinLeaderboard(props: CheckinLeaderboardProps = {}) {
       className={cn(isDialog ? 'space-y-4' : 'space-y-5')}
       aria-label={t('Check-in leaderboard')}
     >
-      <div className='flex items-start justify-between gap-2.5 sm:items-center'>
+      <div className='flex flex-wrap items-center justify-between gap-2.5'>
         <div className='text-muted-foreground flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs'>
           {board.today && (
             <span className='bg-muted/55 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 tabular-nums'>
@@ -833,6 +867,7 @@ export function CheckinLeaderboard(props: CheckinLeaderboardProps = {}) {
             </span>
           )}
         </div>
+        {nameSwitch}
         <Button
           type='button'
           size='sm'
@@ -1060,6 +1095,11 @@ export function CheckinLeaderboard(props: CheckinLeaderboardProps = {}) {
 
               <LeaderboardList
                 entries={displayEntries}
+                showUsernames={
+                  isAdmin &&
+                  (board.mask_username === false ||
+                    (revealNames && !query.isPlaceholderData))
+                }
                 topQuota={metrics.topQuota}
                 totalCount={
                   activeTab === 'highlights' && highlightView === 'winners'

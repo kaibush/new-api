@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -315,10 +316,14 @@ type CheckinLeaderboardEntry struct {
 	TierName     string `json:"tier_name"`
 }
 
-type checkinPublicLeaderboard struct {
-	Top                   []CheckinLeaderboardEntry
-	Highlights            []CheckinLeaderboardEntry
-	Totals                []CheckinLeaderboardEntry
+type checkinLeaderboardRanks struct {
+	Top        []CheckinLeaderboardEntry
+	Highlights []CheckinLeaderboardEntry
+	Totals     []CheckinLeaderboardEntry
+}
+
+type checkinLeaderboardSnapshot struct {
+	Public, Full          checkinLeaderboardRanks
 	TodayCheckins         int64
 	YesterdayCheckins     int64
 	TodayPeakHour         *int
@@ -333,19 +338,21 @@ var checkinLeaderboardCache struct {
 	version int64
 	date    string
 	builtAt time.Time
-	data    checkinPublicLeaderboard
+	data    checkinLeaderboardSnapshot
 }
 
-func publicCheckinLeaderboard(config CheckinConfiguration, today, yesterday, cutoff string) (checkinPublicLeaderboard, error) {
+func cachedCheckinLeaderboard(config CheckinConfiguration, today, yesterday, cutoff string) (checkinLeaderboardSnapshot, error) {
 	checkinLeaderboardCache.Lock()
 	defer checkinLeaderboardCache.Unlock()
 	if checkinLeaderboardCache.db == DB && checkinLeaderboardCache.version == config.Version && checkinLeaderboardCache.date == today && time.Since(checkinLeaderboardCache.builtAt) < 15*time.Second {
 		return checkinLeaderboardCache.data, nil
 	}
 	setting := config.Settings.Pool.Leaderboard
-	result := checkinPublicLeaderboard{Top: []CheckinLeaderboardEntry{}, Highlights: []CheckinLeaderboardEntry{}, Totals: []CheckinLeaderboardEntry{}}
+	result := checkinLeaderboardSnapshot{Full: checkinLeaderboardRanks{
+		Top: []CheckinLeaderboardEntry{}, Highlights: []CheckinLeaderboardEntry{}, Totals: []CheckinLeaderboardEntry{},
+	}}
 	query := DB.Table("checkin_draw_logs AS d").Joins("JOIN users u ON u.id = d.user_id").Where("u.deleted_at IS NULL")
-	if err := query.Session(&gorm.Session{}).Select("u.username, u.display_name, d.quota_awarded, d.checkin_date, d.tier_name").Where("d.checkin_date = ?", today).Order("d.quota_awarded DESC, d.created_at ASC, d.id ASC").Limit(setting.TopN).Scan(&result.Top).Error; err != nil {
+	if err := query.Session(&gorm.Session{}).Select("u.username, u.display_name, d.quota_awarded, d.checkin_date, d.tier_name").Where("d.checkin_date = ?", today).Order("d.quota_awarded DESC, d.created_at ASC, d.id ASC").Limit(setting.TopN).Scan(&result.Full.Top).Error; err != nil {
 		return result, err
 	}
 	if err := query.Session(&gorm.Session{}).Where("d.checkin_date = ?", today).Count(&result.TodayCheckins).Error; err != nil {
@@ -389,20 +396,24 @@ func publicCheckinLeaderboard(config CheckinConfiguration, today, yesterday, cut
 	result.RecentCheckins = recentSummary.TotalCheckins
 	result.RecentParticipants = recentSummary.Participants
 	if setting.ShowRecentJackpots {
-		if err := query.Session(&gorm.Session{}).Select("u.username, u.display_name, d.quota_awarded, d.checkin_date, d.tier_name").Where("d.checkin_date >= ? AND d.checkin_date <= ? AND d.tier_rank > 0", cutoff, today).Order("d.quota_awarded DESC, d.created_at DESC, d.id ASC").Limit(setting.TopN).Scan(&result.Highlights).Error; err != nil {
+		if err := query.Session(&gorm.Session{}).Select("u.username, u.display_name, d.quota_awarded, d.checkin_date, d.tier_name").Where("d.checkin_date >= ? AND d.checkin_date <= ? AND d.tier_rank > 0", cutoff, today).Order("d.quota_awarded DESC, d.created_at DESC, d.id ASC").Limit(setting.TopN).Scan(&result.Full.Highlights).Error; err != nil {
 			return result, err
 		}
 	}
-	if err := query.Session(&gorm.Session{}).Select("u.username, u.display_name, SUM(d.quota_awarded) AS quota_awarded").Where("d.checkin_date >= ? AND d.checkin_date <= ?", cutoff, today).Group("d.user_id, u.username, u.display_name").Order("SUM(d.quota_awarded) DESC, d.user_id ASC").Limit(setting.TopN).Scan(&result.Totals).Error; err != nil {
+	if err := query.Session(&gorm.Session{}).Select("u.username, u.display_name, SUM(d.quota_awarded) AS quota_awarded").Where("d.checkin_date >= ? AND d.checkin_date <= ?", cutoff, today).Group("d.user_id, u.username, u.display_name").Order("SUM(d.quota_awarded) DESC, d.user_id ASC").Limit(setting.TopN).Scan(&result.Full.Totals).Error; err != nil {
 		return result, err
 	}
-	for _, entries := range [][]CheckinLeaderboardEntry{result.Top, result.Highlights, result.Totals} {
+	for _, entries := range [][]CheckinLeaderboardEntry{result.Full.Top, result.Full.Highlights, result.Full.Totals} {
 		for i := range entries {
 			entries[i].Rank = i + 1
-			if setting.MaskUsername {
-				entries[i].Username = maskCheckinName(entries[i].Username)
-				entries[i].DisplayName = maskCheckinName(entries[i].DisplayName)
-			}
+		}
+	}
+	result.Public = result.Full
+	if setting.MaskUsername {
+		result.Public = checkinLeaderboardRanks{
+			Top:        maskedCheckinEntries(result.Full.Top),
+			Highlights: maskedCheckinEntries(result.Full.Highlights),
+			Totals:     maskedCheckinEntries(result.Full.Totals),
 		}
 	}
 	checkinLeaderboardCache.db = DB
@@ -413,7 +424,16 @@ func publicCheckinLeaderboard(config CheckinConfiguration, today, yesterday, cut
 	return result, nil
 }
 
-func GetCheckinLeaderboard(userID int) (map[string]any, error) {
+func maskedCheckinEntries(entries []CheckinLeaderboardEntry) []CheckinLeaderboardEntry {
+	masked := slices.Clone(entries)
+	for index := range masked {
+		masked[index].Username = maskCheckinName(masked[index].Username)
+		masked[index].DisplayName = maskCheckinName(masked[index].DisplayName)
+	}
+	return masked
+}
+
+func GetCheckinLeaderboard(userID, viewerRole int, unmaskNames bool) (map[string]any, error) {
 	config, err := CurrentCheckinConfiguration()
 	if err != nil {
 		return nil, err
@@ -431,15 +451,20 @@ func GetCheckinLeaderboard(userID int) (map[string]any, error) {
 	today := todayStart.Format("2006-01-02")
 	yesterday := todayStart.AddDate(0, 0, -1).Format("2006-01-02")
 	cutoff := todayStart.AddDate(0, 0, -(config.Settings.Pool.StatsRetentionDays - 1)).Format("2006-01-02")
-	public, err := publicCheckinLeaderboard(config, today, yesterday, cutoff)
+	snapshot, err := cachedCheckinLeaderboard(config, today, yesterday, cutoff)
 	if err != nil {
 		return nil, err
 	}
-	todayCheckins := public.TodayCheckins
-	recentCheckins := public.RecentCheckins
-	recentParticipants := public.RecentParticipants
+	ranks := snapshot.Public
+	if viewerRole >= common.RoleAdminUser && unmaskNames {
+		ranks = snapshot.Full
+	}
+	todayCheckins := snapshot.TodayCheckins
+	recentCheckins := snapshot.RecentCheckins
+	recentParticipants := snapshot.RecentParticipants
 	result := map[string]any{
 		"enabled":             true,
+		"mask_username":       setting.MaskUsername,
 		"today":               today,
 		"timezone":            config.Settings.Pool.Timezone,
 		"retention_days":      config.Settings.Pool.StatsRetentionDays,
@@ -447,18 +472,18 @@ func GetCheckinLeaderboard(userID int) (map[string]any, error) {
 		"today_checkins":      todayCheckins,
 		"recent_checkins":     recentCheckins,
 		"recent_participants": recentParticipants,
-		"top":                 public.Top,
-		"recent_totals":       public.Totals,
+		"top":                 ranks.Top,
+		"recent_totals":       ranks.Totals,
 	}
 	if config.Settings.Pool.StatsRetentionDays >= 2 {
-		result["yesterday_checkins"] = public.YesterdayCheckins
+		result["yesterday_checkins"] = snapshot.YesterdayCheckins
 	}
-	if public.TodayPeakHour != nil {
-		result["today_peak_hour"] = *public.TodayPeakHour
-		result["today_peak_hour_checkins"] = public.TodayPeakHourCheckins
+	if snapshot.TodayPeakHour != nil {
+		result["today_peak_hour"] = *snapshot.TodayPeakHour
+		result["today_peak_hour_checkins"] = snapshot.TodayPeakHourCheckins
 	}
 	if setting.ShowRecentJackpots {
-		result["recent_highlights"] = public.Highlights
+		result["recent_highlights"] = ranks.Highlights
 	}
 	if setting.ShowMyRank {
 		var mine CheckinDrawLog

@@ -606,9 +606,10 @@ type CheckinDailyPool struct {
 - **访问控制与关闭态**：若签到未开启或 `pool.leaderboard.enabled == false`，返回 `{ "success": true, "data": { "enabled": false } }`（或清晰关闭态，前端自动隐藏入口）。
 - **Query 参数**：
   - `tab`：可选，`"today"`（今日手气榜，默认） | `"jackpots"`（近期欧皇高光） | `"period"`（保留期内累计榜，默认近 `min(7, retention_days)` 天或支持 `days=7|30`）。
+  - `unmask_names=true`：仅管理员和超级管理员可在本次请求查看完整用户名与显示名。普通用户传入该参数也不会改变结果；不带该参数的请求始终遵循站点的 `mask_username` 设置。
 - **隐私脱敏强约束（服务端执行，严禁明文下发后前端遮罩）**：
-  - 所有非本人条目**严禁返回** `user_id`、邮箱、钱包余额、消费活跃度或完整原始用户名。
-  - 展示名优先取 `display_name`，为空则取 `username`；当 `mask_username == true` 时在服务端执行脱敏（按 Unicode rune 长度：`<=2` 字符保留首字 + `***`；`3~5` 字符保留首尾各 1 字中间 `***`；`>=6` 字符保留前 2 后 2 中间 `***`），并附加 `is_me: true|false` 布尔标记高亮当前用户自己。
+  - 所有榜单视图均不返回他人的 `user_id`、邮箱、钱包余额或消费活跃度。
+  - 展示名优先取 `display_name`，为空则取 `username`。启用脱敏时，服务端在今日榜、近期高光和累计榜同时处理这两个字段；管理员查看完整名称不更改站点设置或其他人的榜单。
 - **响应结构示例**：
 
 ```json
@@ -866,7 +867,7 @@ type CheckinDailyPool struct {
      - 每日奖池预算耗尽与单档位名额耗尽时的自动保底回退（`pool_fallback = true`）及并发安全性测试。
      - `Mode 1`（叠加活跃度折扣与 `MonthlyCap` 截断）和 `Mode 2`（限时 `CheckinGrant`）组合测试。
      - `stats_retention_days = 7` 时清理过期 `checkin_draw_logs` / `checkin_daily_buckets` 后，`checkins` 当月 `MonthlyAwarded` 账本不受影响的回归测试。
-     - 签到榜脱敏与隐私边界测试：验证 `mask_username=true` 时 Unicode/中文/短用户名脱敏正确，且接口响应绝不包含他人 `user_id`、余额或明文用户名，排名与超越百分比准确。
+     - 签到榜脱敏与隐私边界测试：验证 `mask_username=true` 时普通用户不能取得完整用户名或显示名，管理员须主动请求才能查看；接口不返回他人的 `user_id` 或余额，排名与超越百分比准确。
 2. **三数据库实库验证（SQLite + MySQL >= 5.7.8 + PostgreSQL >= 9.6）**：
    - 由于新增了 GORM 模型、唯一索引、行锁与批量清理 SQL，完成代码实现后必须在真实 **SQLite、MySQL、PostgreSQL** 实例上分别执行：
      - 全新空库启动 `AutoMigrate` + 旧版本代表性库升级迁移。

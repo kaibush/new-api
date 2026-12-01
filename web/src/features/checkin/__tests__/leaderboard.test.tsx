@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { CheckinLeaderboard } from '../components/leaderboard'
 import { CheckinLeaderboardPage } from '../components/leaderboard-page'
@@ -340,6 +342,66 @@ describe('leaderboard-utils', () => {
 })
 
 describe('CheckinLeaderboard', () => {
+  test('only reveals names on demand for the current admin and never reuses them for a regular viewer', async () => {
+    const admin = { id: 7, username: 'operator', role: ROLE.ADMIN }
+    useAuthStore.getState().auth.setUser(admin)
+    const request = vi
+      .spyOn(api, 'get')
+      .mockImplementation(async (_url, config) => {
+        const full = config?.params?.unmask_names === true
+        return {
+          data: {
+            success: true,
+            data: {
+              enabled: true,
+              mask_username: true,
+              top: [
+                {
+                  rank: 1,
+                  quota_awarded: 100,
+                  tier_name: 'Lucky',
+                  checkin_date: '2030-05-15',
+                  username: full ? 'alice01' : 'a***1',
+                  display_name: full ? 'Alice' : 'A***e',
+                },
+              ],
+            },
+          },
+        }
+      })
+    const user = userEvent.setup()
+    try {
+      renderWithQuery(<CheckinLeaderboard />)
+      const toggle = await screen.findByRole('switch', {
+        name: 'Show full usernames',
+      })
+      expect(toggle).not.toBeChecked()
+      expect(screen.queryByText('alice01')).not.toBeInTheDocument()
+      toggle.focus()
+      await user.keyboard('[Space]')
+      expect(await screen.findByText('alice01')).toBeVisible()
+      expect(toggle).toBeChecked()
+      await user.click(toggle)
+      expect(screen.queryByText('alice01')).not.toBeInTheDocument()
+      await user.click(toggle)
+      expect(await screen.findByText('alice01')).toBeVisible()
+
+      act(() =>
+        useAuthStore.getState().auth.setUser({ ...admin, role: ROLE.USER })
+      )
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+      expect(screen.queryByText('alice01')).not.toBeInTheDocument()
+      expect(screen.getAllByText('A***e').length).toBeGreaterThan(0)
+      act(() => useAuthStore.getState().auth.setUser({ ...admin, id: 8 }))
+      expect(
+        await screen.findByRole('switch', { name: 'Show full usernames' })
+      ).not.toBeChecked()
+      expect(request.mock.lastCall?.[1]?.params?.unmask_names).toBeUndefined()
+    } finally {
+      act(() => useAuthStore.getState().auth.reset())
+    }
+  })
+
   test('filters by tier and search, highlights current user, and supports locate-me from another tab', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: sampleBoard },

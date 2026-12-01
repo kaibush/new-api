@@ -1311,6 +1311,8 @@ func verifyCheckinRewardPool(t *testing.T, db *gorm.DB) {
 	t.Run("scaled_budget_and_duplicate_claim", func(t *testing.T) {
 		settings.Pool.DailyPool = operation_setting.CheckinDailyPoolConfig{Enabled: true, DailyBonusCap: 45}
 		settings.Pool.Leaderboard.Enabled = true
+		settings.Pool.Leaderboard.MaskUsername = true
+		settings.Pool.Leaderboard.ShowRecentJackpots = true
 		saveCheckinTestSettings(t, settings)
 		first, err := UserCheckin(9100)
 		require.NoError(t, err)
@@ -1341,7 +1343,7 @@ func verifyCheckinRewardPool(t *testing.T, db *gorm.DB) {
 		require.NoError(t, baseQuery.Session(&gorm.Session{}).Where("d.checkin_date = ?", todayStr).Count(&expectedTodayCheckins).Error)
 		require.NoError(t, baseQuery.Session(&gorm.Session{}).Count(&expectedRecentCheckins).Error)
 		require.NoError(t, baseQuery.Session(&gorm.Session{}).Distinct("d.user_id").Count(&expectedRecentParticipants).Error)
-		board, err := GetCheckinLeaderboard(9100)
+		board, err := GetCheckinLeaderboard(9100, common.RoleCommonUser, false)
 		require.NoError(t, err)
 		encoded, err := common.Marshal(board)
 		require.NoError(t, err)
@@ -1364,6 +1366,39 @@ func verifyCheckinRewardPool(t *testing.T, db *gorm.DB) {
 		assert.Contains(t, board, "today_peak_hour")
 		assert.GreaterOrEqual(t, board["today_peak_hour"].(int), 0)
 		assert.Less(t, board["today_peak_hour"].(int), 24)
+
+		t.Run("leaderboard_name_visibility", func(t *testing.T) {
+			for _, role := range []int{common.RoleAdminUser, common.RoleRootUser} {
+				full, err := GetCheckinLeaderboard(9100, role, true)
+				require.NoError(t, err)
+				for _, key := range []string{"top", "recent_highlights", "recent_totals"} {
+					entries := full[key].([]CheckinLeaderboardEntry)
+					index := slices.IndexFunc(entries, func(entry CheckinLeaderboardEntry) bool { return entry.Username == "private-user-9100" })
+					require.NotEqual(t, -1, index, key)
+					assert.Equal(t, "Private User 9100", entries[index].DisplayName)
+					expected := entries[index]
+					expected.Username, expected.DisplayName = "p***0", "P***0"
+					assert.Equal(t, expected, board[key].([]CheckinLeaderboardEntry)[index])
+				}
+			}
+			ordinary, err := GetCheckinLeaderboard(9100, common.RoleCommonUser, true)
+			require.NoError(t, err)
+			assert.Equal(t, board, ordinary, "a reveal request cannot override the viewer's role")
+			adminDefault, err := GetCheckinLeaderboard(9100, common.RoleAdminUser, false)
+			require.NoError(t, err)
+			assert.Equal(t, board, adminDefault, "revealing names must not change the default view")
+
+			publicSettings := settings
+			publicSettings.Pool.Leaderboard.MaskUsername = false
+			saveCheckinTestSettings(t, publicSettings)
+			t.Cleanup(func() { saveCheckinTestSettings(t, settings) })
+			unmasked, err := GetCheckinLeaderboard(9100, common.RoleCommonUser, false)
+			require.NoError(t, err)
+			assert.Equal(t, false, unmasked["mask_username"])
+			assert.True(t, slices.ContainsFunc(unmasked["top"].([]CheckinLeaderboardEntry), func(entry CheckinLeaderboardEntry) bool {
+				return entry.Username == "private-user-9100" && entry.DisplayName == "Private User 9100"
+			}))
+		})
 	})
 	t.Run("concurrent_daily_winner_limit", func(t *testing.T) {
 		previousKey := settings.Pool.Tiers[1].Key
