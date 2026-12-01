@@ -333,36 +333,43 @@ func decodeUserModelsResponse(t *testing.T, recorder *httptest.ResponseRecorder)
 func TestGetUserModelsFiltersByRequestedGroup(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	withSelfUseModeEnabled(t)
+	originalUsableGroups := setting.UserUsableGroups2JSONString()
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
+	require.NoError(t, setting.UpdateCatalogVisibility(`{"audiences":{},"models":{"zz-hidden-model":[]},"groups":{},"open_models":["zz-model-granted"],"open_groups":["vip"]}`))
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalUsableGroups))
+		require.NoError(t, setting.UpdateCatalogVisibility(`{"audiences":{},"models":{},"groups":{}}`))
+		model.InvalidatePricingCache()
+	})
 	require.NoError(t, db.Create(&model.User{
-		Id:       1002,
-		Username: "playground-model-user",
-		Password: "password",
-		Group:    "default",
-		Status:   common.UserStatusEnabled,
+		Id: 1002, Username: "playground-model-user", Password: "password",
+		Group: "default", Status: common.UserStatusEnabled,
 	}).Error)
 	require.NoError(t, db.Create(&[]model.Ability{
 		{Group: "default", Model: "zz-default-only-model", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "zz-hidden-model", ChannelId: 1, Enabled: true},
 		{Group: "default", Model: "zz-disabled-model", ChannelId: 1, Enabled: false},
+		{Group: "private", Model: "zz-model-granted", ChannelId: 2, Enabled: true},
+		{Group: "vip", Model: "zz-group-granted", ChannelId: 3, Enabled: true},
 	}).Error)
+	model.InvalidatePricingCache()
 
-	defaultRecorder := httptest.NewRecorder()
-	defaultContext, _ := gin.CreateTestContext(defaultRecorder)
-	defaultContext.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=default", nil)
-	defaultContext.Set("id", 1002)
-
-	GetUserModels(defaultContext)
-
-	defaultModels := decodeUserModelsResponse(t, defaultRecorder)
-	require.ElementsMatch(t, []string{"zz-default-only-model"}, defaultModels)
-
-	vipRecorder := httptest.NewRecorder()
-	vipContext, _ := gin.CreateTestContext(vipRecorder)
-	vipContext.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=vip", nil)
-	vipContext.Set("id", 1002)
-
-	GetUserModels(vipContext)
-
-	require.Empty(t, decodeUserModelsResponse(t, vipRecorder))
+	for _, tc := range []struct {
+		group string
+		want  []string
+	}{
+		{group: "default", want: []string{"zz-default-only-model"}},
+		{group: "vip", want: []string{"zz-group-granted"}},
+		{group: "unavailable"},
+		{group: "", want: []string{"zz-default-only-model", "zz-model-granted", "zz-group-granted"}},
+	} {
+		recorder := httptest.NewRecorder()
+		context, _ := gin.CreateTestContext(recorder)
+		context.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group="+tc.group, nil)
+		context.Set("id", 1002)
+		GetUserModels(context)
+		assert.ElementsMatch(t, tc.want, decodeUserModelsResponse(t, recorder), "group=%s", tc.group)
+	}
 }
 
 func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {
@@ -812,17 +819,18 @@ func TestCrossGroupCatalogPermissionListingAndRouting(t *testing.T) {
 			}
 		}
 
-		// 3. /api/user/models (Playground)
+		// 3. Playground filters explicit groups while the unfiltered catalog retains grants.
 		if tc.viewer > 0 {
-			umRec := httptest.NewRecorder()
-			umCtx, _ := gin.CreateTestContext(umRec)
-			umCtx.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=default", nil)
-			umCtx.Set("id", tc.viewer)
-			GetUserModels(umCtx)
-			var um userModelsResponse
-			require.NoError(t, common.Unmarshal(umRec.Body.Bytes(), &um))
-			assert.Equal(t, tc.expect61, slices.Contains(um.Data, "gpt-6.1-sol"))
-			assert.Equal(t, tc.expect62, slices.Contains(um.Data, "gpt-6.2-sol"))
+			for _, group := range []string{"default", "openai", "auto", "unavailable", ""} {
+				umRec := httptest.NewRecorder()
+				umCtx, _ := gin.CreateTestContext(umRec)
+				umCtx.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group="+group, nil)
+				umCtx.Set("id", tc.viewer)
+				GetUserModels(umCtx)
+				models := decodeUserModelsResponse(t, umRec)
+				assert.Equal(t, group == "" && tc.expect61, slices.Contains(models, "gpt-6.1-sol"), "viewer=%d group=%s", tc.viewer, group)
+				assert.Equal(t, group == "" && tc.expect62, slices.Contains(models, "gpt-6.2-sol"), "viewer=%d group=%s", tc.viewer, group)
+			}
 		}
 
 		// 4. Actual channel routing regardless of regular token group

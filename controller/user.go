@@ -576,7 +576,8 @@ func GetUserModels(c *gin.Context) {
 		}
 	}
 	visible := service.VisibleCatalogModels(id, groupsToQuery)
-	if group == "" || setting.CatalogGroupAllowed(id, group) {
+	// Explicit group selection must reflect channel membership, not cross-group grants.
+	if group == "" {
 		seen := make(map[string]struct{}, len(visible))
 		for _, modelName := range visible {
 			seen[modelName] = struct{}{}
