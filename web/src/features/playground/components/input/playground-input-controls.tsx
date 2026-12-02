@@ -67,8 +67,9 @@ export function PlaygroundInputControls({
       text,
     })
 
-  const renderSelector = () => (
+  const renderSelector = (selectorClassName?: string) => (
     <ModelGroupSelector
+      className={selectorClassName}
       selectedModel={modelValue}
       models={models}
       onModelChange={onModelChange}
@@ -104,14 +105,14 @@ export function PlaygroundInputControls({
     )
 
   return (
-    <div className='flex w-full flex-col gap-2.5 md:flex-row md:items-center md:justify-between'>
-      <div className='flex min-w-0 items-center justify-end md:hidden'>
-        {renderSelector()}
+    <div className='flex w-full min-w-0 flex-col gap-2 md:flex-row md:items-center md:justify-between'>
+      <div className='flex w-full min-w-0 items-center md:hidden'>
+        {renderSelector('w-full max-w-full')}
       </div>
 
-      <div className='flex items-center justify-between gap-2 md:justify-start'>
+      <div className='flex w-full min-w-0 items-center justify-between gap-2 md:w-auto md:justify-start'>
         {tools}
-        <div className='flex items-center gap-1.5 md:hidden'>
+        <div className='flex shrink-0 items-center gap-1.5 md:hidden'>
           {renderSubmitButton()}
         </div>
       </div>
