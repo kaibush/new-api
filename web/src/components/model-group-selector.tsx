@@ -589,6 +589,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   const [searchQuery, setSearchQuery] = useState('')
   const isMobile = useIsMobile()
   const groupScrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const modelListScrollContainerRef = useRef<HTMLDivElement | null>(null)
   const selectedGroupOptionRef = useRef<HTMLButtonElement | null>(null)
   const selectedModelOptionRef = useRef<HTMLDivElement | null>(null)
 
@@ -648,7 +649,10 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
           selectedGroupOptionRef.current,
           groupScrollContainerRef.current
         )
-        scrollSelectedOptionIntoView(selectedModelOptionRef.current)
+        scrollSelectedOptionIntoView(
+          selectedModelOptionRef.current,
+          modelListScrollContainerRef.current
+        )
       })
     })
 
@@ -685,36 +689,43 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
 
   const renderGroupList = () => (
     <div
-      className={cn(
-        'min-w-0 space-y-2',
-        !isMobile && modelGroupSelectorLayoutClasses.groupColumn
-      )}
+      className={
+        isMobile
+          ? modelGroupSelectorLayoutClasses.mobileGroupColumn
+          : modelGroupSelectorLayoutClasses.groupColumn
+      }
     >
-      <div className='text-muted-foreground px-1 text-[11px] leading-4 font-medium'>
+      <div className='text-muted-foreground shrink-0 px-1 text-[11px] leading-4 font-medium'>
         {t('Model Group')}
       </div>
       <div
-        className={cn(
-          'grid gap-1',
-          !isMobile && modelGroupSelectorLayoutClasses.groupScroll
-        )}
+        className={
+          isMobile
+            ? modelGroupSelectorLayoutClasses.mobileGroupScroll
+            : modelGroupSelectorLayoutClasses.groupScroll
+        }
+        data-vaul-no-drag={isMobile ? '' : undefined}
         ref={groupScrollContainerRef}
       >
         {groups.map((group) => {
           const isSelected = selectedGroup === group.value
+          const unselectedGroupClassName = isMobile
+            ? 'border-border/60 bg-muted/30 text-muted-foreground hover:bg-accent hover:text-foreground'
+            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
 
           return (
             <button
               className={cn(
-                'flex min-w-0 items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[12px] leading-4 transition-colors',
+                'flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-[12px] leading-4 transition-colors',
                 isSelected
-                  ? 'bg-primary/10 text-foreground'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  ? 'border-primary/35 bg-primary/10 text-foreground'
+                  : unselectedGroupClassName
               )}
               disabled={disabled}
               key={group.value}
               onClick={() => handleGroupChange(group.value)}
               ref={isSelected ? selectedGroupOptionRef : undefined}
+              title={group.label}
               type='button'
             >
               <span className='min-w-0 truncate font-medium'>
@@ -735,10 +746,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
 
   const renderModelList = () => (
     <Command
-      className={cn(
-        'min-w-0 rounded-lg border-0 bg-transparent p-1',
-        !isMobile && modelGroupSelectorLayoutClasses.modelCommand
-      )}
+      className={modelGroupSelectorLayoutClasses.modelCommand}
       filter={() => 1}
       shouldFilter={false}
     >
@@ -749,9 +757,9 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
         value={searchQuery}
       />
       <CommandList
-        className={
-          isMobile ? 'max-h-[45vh]' : modelGroupSelectorLayoutClasses.modelList
-        }
+        className={modelGroupSelectorLayoutClasses.modelList}
+        data-vaul-no-drag={isMobile ? '' : undefined}
+        ref={modelListScrollContainerRef}
       >
         {filteredModels.length === 0 ? (
           <div className='text-muted-foreground px-3 py-8 text-center text-[12px] leading-5'>
@@ -778,7 +786,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
               >
                 <span
                   className={cn(
-                    'min-w-0 truncate',
+                    'min-w-0 flex-1 truncate',
                     selectedModel === model.value
                       ? modelGroupSelectorLayoutClasses.selectedModelText
                       : modelGroupSelectorLayoutClasses.unselectedModelText
@@ -804,16 +812,17 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     <div
       className={
         isMobile
-          ? 'grid gap-3 p-2 md:grid-cols-[9.5rem_minmax(0,1fr)]'
+          ? modelGroupSelectorLayoutClasses.mobileContent
           : modelGroupSelectorLayoutClasses.desktopContent
       }
     >
       {renderGroupList()}
       <div
-        className={cn(
-          'min-w-0 overflow-hidden rounded-lg border',
-          !isMobile && modelGroupSelectorLayoutClasses.modelColumn
-        )}
+        className={
+          isMobile
+            ? modelGroupSelectorLayoutClasses.mobileModelColumn
+            : modelGroupSelectorLayoutClasses.modelColumn
+        }
       >
         {renderModelList()}
       </div>
@@ -823,11 +832,13 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   return isMobile ? (
     <Drawer open={open} onOpenChange={setOpen}>
       <DrawerTrigger asChild>{renderTrigger()}</DrawerTrigger>
-      <DrawerContent className='flex max-h-[80vh] min-h-[60vh] flex-col'>
-        <DrawerHeader className='pb-3 text-left'>
+      <DrawerContent
+        className={modelGroupSelectorLayoutClasses.mobileDrawerContent}
+      >
+        <DrawerHeader className='shrink-0 px-4 pt-3 pb-2 text-left'>
           <DrawerTitle>{t('Select Model')}</DrawerTitle>
         </DrawerHeader>
-        <div className='min-h-0 flex-1 overflow-y-auto px-4 pb-5'>
+        <div className={modelGroupSelectorLayoutClasses.mobileBody}>
           {renderContent()}
         </div>
       </DrawerContent>

@@ -32,6 +32,53 @@ describe('model group selector layout', () => {
     expect(groupScrollClasses.includes('content-start')).toBeTruthy()
   })
 
+  test('mobile drawer bounds group scroll and gives the model list full remaining height', () => {
+    const mobileBodyClasses =
+      modelGroupSelectorLayoutClasses.mobileBody.split(' ')
+    const mobileGroupScrollClasses =
+      modelGroupSelectorLayoutClasses.mobileGroupScroll.split(' ')
+    const mobileModelColumnClasses =
+      modelGroupSelectorLayoutClasses.mobileModelColumn.split(' ')
+    const modelListClasses =
+      modelGroupSelectorLayoutClasses.modelList.split(' ')
+
+    expect(mobileBodyClasses).toContain('overflow-hidden')
+    expect(mobileBodyClasses).toContain('min-h-0')
+    expect(mobileGroupScrollClasses).toContain('overflow-y-auto')
+    expect(mobileGroupScrollClasses).toContain('max-h-[28dvh]')
+    expect(mobileModelColumnClasses).toContain('min-h-0')
+    expect(mobileModelColumnClasses).toContain('flex-1')
+    expect(modelListClasses).toContain('max-h-none')
+    expect(modelListClasses).toContain('overflow-y-auto')
+  })
+
+  test('centers nested options via bounding rects without calling ancestor-scrolling scrollIntoView', () => {
+    const scrollCalls: ScrollToOptions[] = []
+    let nativeScrollIntoViewCalls = 0
+    const selectedOption = {
+      offsetHeight: 32,
+      offsetTop: 12,
+      getBoundingClientRect: () => ({ top: 460, height: 32 }),
+      scrollIntoView() {
+        nativeScrollIntoViewCalls += 1
+      },
+    }
+    const scrollContainer = {
+      clientHeight: 200,
+      scrollTop: 40,
+      getBoundingClientRect: () => ({ top: 200 }),
+      scrollTo(options: ScrollToOptions) {
+        scrollCalls.push(options)
+      },
+    }
+
+    scrollSelectedOptionIntoView(selectedOption, scrollContainer)
+
+    // relativeTop = 460 - 200 + 40 = 300; centered = 300 - (200 - 32) / 2 = 216
+    expect(scrollCalls).toEqual([{ top: 216, behavior: 'auto' }])
+    expect(nativeScrollIntoViewCalls).toBe(0)
+  })
+
   test('centers the selected group inside its own scroll container', () => {
     const scrollCalls: ScrollToOptions[] = []
     const selectedOption = {
