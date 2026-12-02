@@ -1,9 +1,9 @@
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MessageContent } from '@/components/ai-elements/message'
 import { AvatarPreview } from '@/components/avatar-preview'
 import { DataTableRowActionMenu } from '@/components/data-table'
-import { Dialog } from '@/components/dialog'
 import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,8 +12,9 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import type { ChatMessage } from './api'
+import type { ChatAttachment, ChatMessage } from './api'
 import { EventCard } from './event-card'
+import { ImagePreviewDialog } from './image-preview-dialog'
 import { MessageText } from './message-text'
 import type { RedPacket } from './red-packet-api'
 import { RedPacketCard } from './red-packet-card'
@@ -31,6 +32,23 @@ export function ChatMessageBubble(props: {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const message = props.message
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const triggerRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const lastPreviewIndex = useRef<number | null>(null)
+  let messageImages: ChatAttachment[] = []
+  if (message.kind === 'image' || message.kind === 'sticker') {
+    if (message.attachments?.length) {
+      messageImages = message.attachments
+    } else if (message.url) {
+      messageImages = [
+        {
+          url: message.url,
+          filename: message.filename,
+          size: message.size,
+        },
+      ]
+    }
+  }
   let replyText = t('Referenced message is unavailable')
   if (message.reply) {
     replyText = message.reply.text || message.reply.filename
@@ -122,11 +140,14 @@ export function ChatMessageBubble(props: {
             </p>
           ) : (
             <>
-              {message.deleted && !message.text && !message.url && (
-                <p className='text-muted-foreground italic'>
-                  {t('Original content is no longer available')}
-                </p>
-              )}
+              {message.deleted &&
+                !message.text &&
+                !message.url &&
+                !message.attachments?.length && (
+                  <p className='text-muted-foreground italic'>
+                    {t('Original content is no longer available')}
+                  </p>
+                )}
               {message.kind === 'red_packet' && props.onOpenRedPacket && (
                 <RedPacketCard
                   id={message.id}
@@ -153,39 +174,82 @@ export function ChatMessageBubble(props: {
                     />
                   </p>
                 )}
-              {message.url &&
-                (message.kind === 'image' || message.kind === 'sticker') && (
-                  <Dialog
-                    title={t('Image Preview')}
-                    description={message.filename}
-                    contentClassName='sm:max-w-5xl'
-                    trigger={
-                      <Button
-                        type='button'
-                        variant='ghost'
-                        className='h-auto max-w-full cursor-zoom-in p-0'
-                        aria-label={message.filename || t('Image Preview')}
-                      >
-                        <img
-                          src={message.url}
-                          alt={message.filename}
-                          loading='lazy'
-                          className={
-                            message.kind === 'sticker'
-                              ? 'max-h-40 max-w-[min(10rem,100%)] rounded-md object-contain'
-                              : 'max-h-80 max-w-full rounded-md object-contain'
-                          }
-                        />
-                      </Button>
+              {messageImages.length === 1 && (
+                <Button
+                  ref={(el) => {
+                    triggerRefs.current[0] = el
+                  }}
+                  type='button'
+                  variant='ghost'
+                  className='h-auto max-w-full cursor-zoom-in p-0'
+                  aria-label={messageImages[0].filename || t('Image Preview')}
+                  onClick={() => {
+                    lastPreviewIndex.current = 0
+                    setPreviewIndex(0)
+                  }}
+                >
+                  <img
+                    src={messageImages[0].url}
+                    alt={messageImages[0].filename || t('Image Preview')}
+                    loading='lazy'
+                    className={
+                      message.kind === 'sticker'
+                        ? 'max-h-40 max-w-[min(10rem,100%)] rounded-md object-contain'
+                        : 'max-h-64 max-w-full rounded-md object-contain'
                     }
-                  >
-                    <img
-                      src={message.url}
-                      alt={message.filename}
-                      className='max-h-[75dvh] w-full rounded-md object-contain'
-                    />
-                  </Dialog>
-                )}
+                  />
+                </Button>
+              )}
+              {messageImages.length > 1 && (
+                <div
+                  className={cn(
+                    'grid max-w-full gap-1.5',
+                    messageImages.length === 2 || messageImages.length === 4
+                      ? 'grid-cols-[repeat(2,minmax(0,8rem))]'
+                      : 'grid-cols-[repeat(3,minmax(0,7rem))]'
+                  )}
+                >
+                  {messageImages.map((item, index) => (
+                    <Button
+                      key={item.url}
+                      ref={(el) => {
+                        triggerRefs.current[index] = el
+                      }}
+                      type='button'
+                      variant='ghost'
+                      className='border-border/50 bg-muted/40 aspect-square h-auto w-full cursor-zoom-in overflow-hidden rounded-md border p-0'
+                      aria-label={item.filename || t('Image Preview')}
+                      onClick={() => {
+                        lastPreviewIndex.current = index
+                        setPreviewIndex(index)
+                      }}
+                    >
+                      <img
+                        src={item.url}
+                        alt={item.filename || t('Image Preview')}
+                        loading='lazy'
+                        className='size-full object-cover'
+                      />
+                    </Button>
+                  ))}
+                </div>
+              )}
+              {messageImages.length > 0 && (
+                <ImagePreviewDialog
+                  images={messageImages}
+                  index={previewIndex}
+                  onClose={() => setPreviewIndex(null)}
+                  onIndexChange={(nextIndex) => {
+                    lastPreviewIndex.current = nextIndex
+                    setPreviewIndex(nextIndex)
+                  }}
+                  finalFocus={() =>
+                    (lastPreviewIndex.current !== null
+                      ? triggerRefs.current[lastPreviewIndex.current]
+                      : null) ?? true
+                  }
+                />
+              )}
               {message.url && message.kind === 'file' && (
                 <a
                   className='text-primary block break-all underline'

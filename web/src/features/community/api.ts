@@ -5,6 +5,12 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type { CommunityEvent } from './event-api'
 
+export type ChatAttachment = {
+  url: string
+  filename: string
+  size: number
+}
+
 export type ChatMessage = {
   event?: CommunityEvent
   cleared?: boolean
@@ -30,6 +36,7 @@ export type ChatMessage = {
   url: string
   filename: string
   size: number
+  attachments?: ChatAttachment[]
   created_at: number
   deleted: boolean
 }
@@ -105,14 +112,17 @@ export async function sendChatMessage(
   )
 }
 export async function uploadChatFile(
-  file: File,
+  files: File | File[],
   kind: string,
   text = '',
   replyToId?: number,
   clientId?: string
 ) {
   const data = new FormData()
-  data.append('file', file)
+  const list = Array.isArray(files) ? files : [files]
+  for (const file of list) {
+    data.append('file', file)
+  }
   data.append('kind', kind)
   data.append('text', text)
   if (replyToId) data.append('reply_to_id', String(replyToId))

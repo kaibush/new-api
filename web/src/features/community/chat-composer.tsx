@@ -1,4 +1,8 @@
-import { Attachment01Icon, Image01Icon } from '@hugeicons/core-free-icons'
+import {
+  Attachment01Icon,
+  Cancel01Icon,
+  Image01Icon,
+} from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation } from '@tanstack/react-query'
 import {
@@ -27,6 +31,8 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -37,7 +43,22 @@ import {
   type ChatStatus,
 } from './api'
 import { EmojiPicker } from './emoji-picker'
+import { ImagePreviewDialog } from './image-preview-dialog'
 import { MessageText } from './message-text'
+
+const MAX_PENDING_IMAGES = 9
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+])
+
+type PendingAttachment = {
+  id: string
+  file: File
+  kind: 'image' | 'file'
+}
 
 export function ChatComposer(props: {
   prefillRef?: Ref<{
@@ -55,19 +76,18 @@ export function ChatComposer(props: {
   onFailed: (clientId: string) => boolean
   onSent: (sentReplyId?: number) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [text, setText] = useState('')
-  const [pending, setPending] = useState<{
-    file: File
-    kind: 'image' | 'file'
-  } | null>(null)
-  const [preview, setPreview] = useState('')
+  const [pending, setPending] = useState<PendingAttachment[]>([])
+  const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({})
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const [mentions, setMentions] = useState<Record<string, ChatMember>>({})
   const [mentionOpen, setMentionOpen] = useState(false)
   const retry = useRef<{
     clientId: string
     text: string
-    file?: File
+    files: File[]
     replyId?: number
   } | null>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -76,28 +96,57 @@ export function ChatComposer(props: {
   const inFlight = useRef(false)
   const kind = useRef<'image' | 'file'>('image')
   const selection = useRef({ start: 0, end: 0 })
+  const urlCache = useRef(new Map<string, string>())
+  const thumbnailRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const lastPreviewId = useRef<string | null>(null)
+
+  const pendingImages = pending.filter((item) => item.kind === 'image')
+  const pendingFile = pending.find((item) => item.kind === 'file') ?? null
+
   useEffect(() => {
-    if (!pending || pending.kind !== 'image') {
-      setPreview('')
-      return
+    const cache = urlCache.current
+    const activeIds = new Set(
+      pending.filter((item) => item.kind === 'image').map((item) => item.id)
+    )
+    let changed = false
+    for (const [id, url] of cache) {
+      if (!activeIds.has(id)) {
+        URL.revokeObjectURL(url)
+        cache.delete(id)
+        changed = true
+      }
     }
-    const url = URL.createObjectURL(pending.file)
-    setPreview(url)
-    return () => URL.revokeObjectURL(url)
+    for (const item of pending) {
+      if (item.kind !== 'image' || cache.has(item.id)) continue
+      cache.set(item.id, URL.createObjectURL(item.file))
+      changed = true
+    }
+    if (changed) {
+      setPreviewUrls(Object.fromEntries(cache))
+    }
   }, [pending])
+
+  useEffect(() => {
+    const cache = urlCache.current
+    return () => {
+      for (const url of cache.values()) URL.revokeObjectURL(url)
+      cache.clear()
+    }
+  }, [])
+
   const send = useMutation({
     mutationFn: (submission: {
       clientId: string
       outgoing: string
       draft: string
       mentions: Record<string, ChatMember>
-      attachment: typeof pending
+      attachments: PendingAttachment[]
       reply: ChatMessage | null
     }) =>
-      submission.attachment
+      submission.attachments.length > 0
         ? uploadChatFile(
-            submission.attachment.file,
-            submission.attachment.kind,
+            submission.attachments.map((item) => item.file),
+            submission.attachments[0].kind,
             submission.outgoing,
             submission.reply?.id,
             submission.clientId
@@ -108,7 +157,12 @@ export function ChatComposer(props: {
             submission.clientId
           ),
     onMutate: (submission) => {
-      const attachment = submission.attachment
+      const optimisticAttachments = submission.attachments.map((item) => ({
+        url: URL.createObjectURL(item.file),
+        filename: item.file.name,
+        size: item.file.size,
+      }))
+      const primary = optimisticAttachments[0]
       props.onSending({
         id: -Date.now(),
         client_id: submission.clientId,
@@ -117,17 +171,20 @@ export function ChatComposer(props: {
         name: props.currentUser.name,
         avatar: props.currentUser.avatar,
         text: submission.outgoing,
-        kind: attachment?.kind || 'text',
-        url: attachment ? URL.createObjectURL(attachment.file) : '',
-        filename: attachment?.file.name || '',
-        size: attachment?.file.size || 0,
+        kind: submission.attachments[0]?.kind || 'text',
+        url: primary?.url || '',
+        filename: primary?.filename || '',
+        size: primary?.size || 0,
+        attachments:
+          optimisticAttachments.length > 1 ? optimisticAttachments : undefined,
         created_at: Math.floor(Date.now() / 1000),
         deleted: false,
         reply_to_id: submission.reply?.id,
         reply: submission.reply || undefined,
       })
       setText('')
-      setPending(null)
+      setPending([])
+      setPreviewIndex(null)
       setMentions({})
     },
     onSuccess: (result, submission) => {
@@ -142,7 +199,7 @@ export function ChatComposer(props: {
         return
       }
       setText(submission.draft)
-      setPending(submission.attachment)
+      setPending(submission.attachments)
       setMentions(submission.mentions)
       handleServerError(error)
     },
@@ -159,25 +216,74 @@ export function ChatComposer(props: {
       return true
     },
   }))
-  function stage(file: File, fileKind: 'image' | 'file') {
-    if (pending) {
+  function stageFiles(files: File[], fileKind: 'image' | 'file') {
+    if (!files.length) return
+    if (fileKind === 'file') {
+      if (pending.length > 0) {
+        toast.error(t('Remove the pending attachment first'))
+        return
+      }
+      const file = files[0]
+      if (file.size > 10 * 1024 * 1024) {
+        toast.error(t('Attachment exceeds the size limit'))
+        return
+      }
+      setPending([{ id: crypto.randomUUID(), file, kind: 'file' }])
+      return
+    }
+    if (pendingFile) {
       toast.error(t('Remove the pending attachment first'))
       return
     }
-    if (file.size > (fileKind === 'image' ? 5 : 10) * 1024 * 1024) {
-      toast.error(t('Attachment exceeds the size limit'))
-      return
-    }
-    if (
-      fileKind === 'image' &&
-      !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(
-        file.type
+    const remaining = MAX_PENDING_IMAGES - pendingImages.length
+    if (remaining <= 0) {
+      toast.error(
+        t('You can attach up to {{max}} images per message', {
+          max: formatNumber(MAX_PENDING_IMAGES, locale),
+        })
       )
-    ) {
-      toast.error(t('Unsupported or invalid file'))
       return
     }
-    setPending({ file, kind: fileKind })
+    const accepted: PendingAttachment[] = []
+    let oversized = false
+    let unsupported = false
+    let limitReached = false
+    for (const file of files) {
+      if (file.size > 5 * 1024 * 1024) {
+        oversized = true
+        continue
+      }
+      if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+        unsupported = true
+        continue
+      }
+      if (accepted.length >= remaining) {
+        limitReached = true
+        break
+      }
+      accepted.push({ id: crypto.randomUUID(), file, kind: 'image' })
+    }
+    if (oversized) {
+      toast.error(t('Attachment exceeds the size limit'))
+    }
+    if (unsupported) {
+      toast.error(t('Unsupported or invalid file'))
+    }
+    if (limitReached) {
+      toast.error(
+        t('You can attach up to {{max}} images per message', {
+          max: formatNumber(MAX_PENDING_IMAGES, locale),
+        })
+      )
+    }
+    if (accepted.length > 0) {
+      setPending((current) => [...current, ...accepted])
+    }
+  }
+  function removePending(id: string) {
+    setPending((current) => current.filter((item) => item.id !== id))
+    setPreviewIndex(null)
+    delete thumbnailRefs.current[id]
   }
   function insert(value: string) {
     const { start, end } = selection.current
@@ -205,7 +311,7 @@ export function ChatComposer(props: {
           !inFlight.current &&
           !props.reply?.deleted &&
           props.connected &&
-          (text.trim() || pending)
+          (text.trim() || pending.length > 0)
         ) {
           const labels = Object.keys(mentions).sort(
             (a, b) => b.length - a.length
@@ -221,18 +327,23 @@ export function ChatComposer(props: {
                 `${prefix}@[${mentions[label].name.replaceAll(/[\]\r\n]/g, '')}](user:${mentions[label].user_id})`
             )
           }
+          const files = pending.map((item) => item.file)
           const previous = retry.current
+          const sameFiles =
+            previous !== null &&
+            previous.files.length === files.length &&
+            previous.files.every((file, index) => file === files[index])
           const clientId =
             previous &&
             previous.text === outgoing &&
-            previous.file === pending?.file &&
+            sameFiles &&
             previous.replyId === props.reply?.id
               ? previous.clientId
               : crypto.randomUUID()
           retry.current = {
             clientId,
             text: outgoing,
-            file: pending?.file,
+            files,
             replyId: props.reply?.id,
           }
           inFlight.current = true
@@ -241,13 +352,83 @@ export function ChatComposer(props: {
             outgoing,
             draft: text,
             mentions,
-            attachment: pending,
+            attachments: pending,
             reply: props.reply,
           })
           editor.current?.focus({ preventScroll: true })
         }
       }}
     >
+      {pendingImages.length > 0 && (
+        <div
+          role='list'
+          aria-label={t('Pending images')}
+          className='flex flex-wrap items-center gap-2.5 border-b px-1 pt-1 pb-2.5'
+        >
+          {pendingImages.map((item, index) => (
+            <div
+              key={item.id}
+              role='listitem'
+              className='relative size-16 shrink-0'
+            >
+              <Button
+                ref={(el) => {
+                  thumbnailRefs.current[item.id] = el
+                }}
+                type='button'
+                variant='ghost'
+                aria-label={item.file.name || t('Image Preview')}
+                title={item.file.name || t('Image Preview')}
+                className='border-border bg-muted/40 size-full cursor-zoom-in overflow-hidden rounded-lg border p-0'
+                onClick={() => {
+                  lastPreviewId.current = item.id
+                  setPreviewIndex(index)
+                }}
+              >
+                {previewUrls[item.id] && (
+                  <img
+                    src={previewUrls[item.id]}
+                    alt={t('Pending image')}
+                    className='size-full object-cover'
+                  />
+                )}
+              </Button>
+              <Button
+                type='button'
+                variant='secondary'
+                size='icon-xs'
+                disabled={send.isPending}
+                aria-label={t('Remove attachment')}
+                title={t('Remove attachment')}
+                className='border-border bg-background/90 text-foreground hover:bg-destructive hover:text-destructive-foreground absolute -top-1.5 -right-1.5 size-5 rounded-full border shadow-xs'
+                onClick={() => removePending(item.id)}
+              >
+                <HugeiconsIcon
+                  icon={Cancel01Icon}
+                  size={12}
+                  aria-hidden='true'
+                />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+      {pendingFile && (
+        <div className='bg-muted flex items-center gap-2 rounded p-2'>
+          <span className='min-w-0 flex-1 truncate text-sm'>
+            {pendingFile.file.name}
+          </span>
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            disabled={send.isPending}
+            onClick={() => removePending(pendingFile.id)}
+          >
+            {t('Remove attachment')}
+          </Button>
+        </div>
+      )}
       <div
         role='group'
         aria-label={t('Message tools')}
@@ -257,30 +438,39 @@ export function ChatComposer(props: {
           disabled={send.isPending || text.length >= 2000}
           onSelect={insert}
         />
-        {(['image', 'file'] as const).map((item) => (
-          <Button
-            key={item}
-            type='button'
-            variant='ghost'
-            size='icon'
-            disabled={send.isPending || !!pending}
-            aria-label={item === 'image' ? t('Image') : t('File')}
-            title={item === 'image' ? t('Image') : t('File')}
-            onClick={() => {
-              kind.current = item
-              if (input.current) {
-                input.current.accept =
-                  item === 'image' ? '.png,.jpg,.jpeg,.webp,.gif' : ''
-                input.current.click()
-              }
-            }}
-          >
-            <HugeiconsIcon
-              icon={item === 'image' ? Image01Icon : Attachment01Icon}
-              size={20}
-            />
-          </Button>
-        ))}
+        {(['image', 'file'] as const).map((item) => {
+          const disabled =
+            item === 'image'
+              ? send.isPending ||
+                Boolean(pendingFile) ||
+                pendingImages.length >= MAX_PENDING_IMAGES
+              : send.isPending || pending.length > 0
+          return (
+            <Button
+              key={item}
+              type='button'
+              variant='ghost'
+              size='icon'
+              disabled={disabled}
+              aria-label={item === 'image' ? t('Image') : t('File')}
+              title={item === 'image' ? t('Image') : t('File')}
+              onClick={() => {
+                kind.current = item
+                if (input.current) {
+                  input.current.accept =
+                    item === 'image' ? '.png,.jpg,.jpeg,.webp,.gif' : ''
+                  input.current.multiple = item === 'image'
+                  input.current.click()
+                }
+              }}
+            >
+              <HugeiconsIcon
+                icon={item === 'image' ? Image01Icon : Attachment01Icon}
+                size={20}
+              />
+            </Button>
+          )
+        })}
         <Popover open={mentionOpen} onOpenChange={setMentionOpen}>
           <PopoverTrigger
             render={
@@ -369,29 +559,6 @@ export function ChatComposer(props: {
           </Button>
         </div>
       )}
-      {pending && (
-        <div className='bg-muted flex items-center gap-2 rounded p-2'>
-          {preview && (
-            <img
-              src={preview}
-              alt={t('Pending image')}
-              className='size-16 rounded object-contain'
-            />
-          )}
-          <span className='min-w-0 flex-1 truncate text-sm'>
-            {pending.file.name}
-          </span>
-          <Button
-            type='button'
-            variant='ghost'
-            size='sm'
-            disabled={send.isPending}
-            onClick={() => setPending(null)}
-          >
-            {t('Remove attachment')}
-          </Button>
-        </div>
-      )}
       <Textarea
         ref={editor}
         aria-label={t('Message')}
@@ -437,18 +604,17 @@ export function ChatComposer(props: {
           if (!images.length) return
           event.preventDefault()
           if (send.isPending) return
-          if (images.length > 1) {
-            toast.error(t('Select one supported file'))
-            return
-          }
-          const file = images[0].getAsFile()
-          if (file) stage(file, 'image')
+          const files = images
+            .map((item) => item.getAsFile())
+            .filter((file): file is File => file !== null)
+          stageFiles(files, 'image')
         }}
       />
       <div className='flex items-center justify-between gap-2'>
         <p className='text-muted-foreground text-xs'>
           {t(
-            'Paste an image to preview it before sending. Images: 5 MiB. Files: 10 MiB.'
+            'Paste or select up to {{max}} images (5 MiB each). Files: 10 MiB.',
+            { max: formatNumber(MAX_PENDING_IMAGES, locale) }
           )}
         </p>
         <Button
@@ -456,7 +622,7 @@ export function ChatComposer(props: {
           disabled={
             send.isPending ||
             !props.connected ||
-            (!text.trim() && !pending) ||
+            (!text.trim() && !pending.length) ||
             !!props.reply?.deleted
           }
         >
@@ -472,11 +638,32 @@ export function ChatComposer(props: {
         className='hidden'
         aria-label={t('Upload attachment')}
         onChange={(event) => {
-          const file = event.target.files?.[0]
+          const files = [...(event.target.files ?? [])]
           event.target.value = ''
-          if (file) stage(file, kind.current)
+          if (files.length) stageFiles(files, kind.current)
         }}
       />
+      {pendingImages.length > 0 && (
+        <ImagePreviewDialog
+          images={pendingImages.map((item) => ({
+            id: item.id,
+            url: previewUrls[item.id] || '',
+            filename: item.file.name,
+          }))}
+          index={previewIndex}
+          onClose={() => setPreviewIndex(null)}
+          onIndexChange={(nextIndex) => {
+            const target = pendingImages[nextIndex]
+            if (target) lastPreviewId.current = target.id
+            setPreviewIndex(nextIndex)
+          }}
+          finalFocus={() =>
+            (lastPreviewId.current
+              ? thumbnailRefs.current[lastPreviewId.current]
+              : null) ?? true
+          }
+        />
+      )}
     </form>
   )
 }

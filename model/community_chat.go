@@ -1,9 +1,11 @@
 package model
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha256"
+	"database/sql/driver"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -43,26 +45,76 @@ type CommunityReply struct {
 	ExpiresAt int64  `json:"expires_at,omitempty"`
 }
 
+type CommunityAttachment struct {
+	URL      string `json:"url"`
+	Filename string `json:"filename"`
+	Size     int64  `json:"size"`
+}
+
+type CommunityAttachmentList []CommunityAttachment
+
+func (list CommunityAttachmentList) Value() (driver.Value, error) {
+	if len(list) == 0 {
+		return "", nil
+	}
+	data, err := common.Marshal(list)
+	if err != nil {
+		return nil, err
+	}
+	// PostgreSQL's simple protocol requires string, not a bytea parameter.
+	return string(data), nil
+}
+
+func (list *CommunityAttachmentList) Scan(value any) error {
+	var data []byte
+	switch v := value.(type) {
+	case nil:
+		*list = nil
+		return nil
+	case string:
+		data = []byte(v)
+	case []byte:
+		data = v
+	default:
+		return fmt.Errorf("unsupported community attachment database type %T", value)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		*list = nil
+		return nil
+	}
+	var decoded CommunityAttachmentList
+	if err := common.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if len(decoded) == 0 {
+		*list = nil
+		return nil
+	}
+	*list = decoded
+	return nil
+}
+
 type CommunityMessage struct {
-	Event     *CommunityEvent `json:"event,omitempty" gorm:"-"`
-	Cleared   bool            `json:"cleared,omitempty" gorm:"-"`
-	Replayed  bool            `json:"-" gorm:"-"`
-	ClientID  *string         `json:"client_id,omitempty" gorm:"type:varchar(36);uniqueIndex:idx_community_sender_request,priority:2"`
-	IsBot     bool            `json:"is_bot"`
-	ReplyToID *int64          `json:"reply_to_id,omitempty"`
-	Reply     *CommunityReply `json:"reply,omitempty" gorm:"-"`
-	ID        int64           `json:"id" gorm:"primaryKey"`
-	UserID    int             `json:"user_id" gorm:"index;uniqueIndex:idx_community_sender_request,priority:1"`
-	Name      string          `json:"name" gorm:"type:varchar(80)"`
-	Avatar    string          `json:"avatar" gorm:"type:text"`
-	Text      string          `json:"text" gorm:"type:text"`
-	Kind      string          `json:"kind" gorm:"type:varchar(16)"`
-	URL       string          `json:"url" gorm:"type:text"`
-	Filename  string          `json:"filename" gorm:"type:varchar(255)"`
-	Size      int64           `json:"size"`
-	CreatedAt int64           `json:"created_at" gorm:"index"`
-	Deleted   bool            `json:"deleted"`
-	ExpiresAt int64           `json:"expires_at,omitempty" gorm:"-"`
+	Event       *CommunityEvent         `json:"event,omitempty" gorm:"-"`
+	Cleared     bool                    `json:"cleared,omitempty" gorm:"-"`
+	Replayed    bool                    `json:"-" gorm:"-"`
+	ClientID    *string                 `json:"client_id,omitempty" gorm:"type:varchar(36);uniqueIndex:idx_community_sender_request,priority:2"`
+	IsBot       bool                    `json:"is_bot"`
+	ReplyToID   *int64                  `json:"reply_to_id,omitempty"`
+	Reply       *CommunityReply         `json:"reply,omitempty" gorm:"-"`
+	ID          int64                   `json:"id" gorm:"primaryKey"`
+	UserID      int                     `json:"user_id" gorm:"index;uniqueIndex:idx_community_sender_request,priority:1"`
+	Name        string                  `json:"name" gorm:"type:varchar(80)"`
+	Avatar      string                  `json:"avatar" gorm:"type:text"`
+	Text        string                  `json:"text" gorm:"type:text"`
+	Kind        string                  `json:"kind" gorm:"type:varchar(16)"`
+	URL         string                  `json:"url" gorm:"type:text"`
+	Filename    string                  `json:"filename" gorm:"type:varchar(255)"`
+	Size        int64                   `json:"size"`
+	Attachments CommunityAttachmentList `json:"attachments,omitempty" gorm:"type:text"`
+	CreatedAt   int64                   `json:"created_at" gorm:"index"`
+	Deleted     bool                    `json:"deleted"`
+	ExpiresAt   int64                   `json:"expires_at,omitempty" gorm:"-"`
 }
 
 // Snapshots preserve the feedback history when chat messages are moderated.
@@ -176,6 +228,7 @@ func (message *CommunityMessage) RedactDeletedContent() {
 		return
 	}
 	message.Text, message.URL, message.Filename, message.Size = "", "", "", 0
+	message.Attachments = nil
 	message.ReplyToID, message.Reply = nil, nil
 	message.Event = nil
 }

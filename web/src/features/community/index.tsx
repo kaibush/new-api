@@ -74,9 +74,51 @@ export function CommunityChat() {
   const [remove, setRemove] = useState<ChatMessage | null>(null)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+  const [boardScrollEl, setBoardScrollEl] = useState<HTMLElement | null>(null)
+  const [boardContentEl, setBoardContentEl] = useState<HTMLDivElement | null>(
+    null
+  )
+  const [boardScrollCue, setBoardScrollCue] = useState({
+    up: false,
+    down: false,
+  })
   const scroll = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)
   const previousScroll = useRef({ firstId: 0, height: 0 })
+  useLayoutEffect(() => {
+    if (!boardScrollEl) return
+    const syncBoardScroll = () => {
+      const maxScroll = boardScrollEl.scrollHeight - boardScrollEl.clientHeight
+      const up = boardScrollEl.scrollTop > 12
+      const down = maxScroll > 12 && boardScrollEl.scrollTop < maxScroll - 12
+      setBoardScrollCue((current) =>
+        current.up === up && current.down === down ? current : { up, down }
+      )
+    }
+    syncBoardScroll()
+    const resizeObserver =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(syncBoardScroll)
+        : null
+    resizeObserver?.observe(boardScrollEl)
+    if (boardContentEl) resizeObserver?.observe(boardContentEl)
+    const mutationObserver =
+      boardContentEl && typeof MutationObserver === 'function'
+        ? new MutationObserver(syncBoardScroll)
+        : null
+    if (boardContentEl) {
+      mutationObserver?.observe(boardContentEl, {
+        childList: true,
+        subtree: true,
+      })
+    }
+    window.addEventListener('resize', syncBoardScroll)
+    return () => {
+      resizeObserver?.disconnect()
+      mutationObserver?.disconnect()
+      window.removeEventListener('resize', syncBoardScroll)
+    }
+  }, [boardScrollEl, boardContentEl])
   useLayoutEffect(() => {
     const el = scroll.current
     if (!el) return
@@ -277,32 +319,105 @@ export function CommunityChat() {
               }
             />
           </section>
-          <aside
-            className='no-scrollbar -mx-1 hidden min-h-0 min-w-0 overflow-y-auto px-1 pb-1 lg:block'
-            aria-label={t('Community board')}
-          >
-            <CommunityBoard
-              onPrefill={(text) => {
-                if (composerRef.current?.prefill(text)) {
-                  focusComposer.current = true
-                  setBoardOpen(false)
-                } else {
-                  toast.error(
-                    t(
-                      'Could not insert text. Check the message length and try again.'
-                    )
-                  )
-                }
+          <div className='relative hidden min-h-0 min-w-0 lg:block'>
+            <aside
+              ref={setBoardScrollEl}
+              className='no-scrollbar -mx-1 h-full min-h-0 min-w-0 overflow-y-auto overscroll-contain px-1 pb-1'
+              aria-label={t('Community board')}
+              tabIndex={0}
+              onScroll={(event) => {
+                const el = event.currentTarget
+                const maxScroll = el.scrollHeight - el.clientHeight
+                const up = el.scrollTop > 12
+                const down = maxScroll > 12 && el.scrollTop < maxScroll - 12
+                setBoardScrollCue((current) =>
+                  current.up === up && current.down === down
+                    ? current
+                    : { up, down }
+                )
               }}
-              retentionMinutes={status.data?.red_packet_retention_minutes}
-              packetMessages={packetMessages}
-              packets={packets}
-              onOpen={setPacketId}
-              onCreate={() => setCreateOpen(true)}
-              onOpenEvent={setEventId}
-              onCreateEvent={() => setEventCreateOpen(true)}
-            />
-          </aside>
+            >
+              <div ref={setBoardContentEl}>
+                <CommunityBoard
+                  onPrefill={(text) => {
+                    if (composerRef.current?.prefill(text)) {
+                      focusComposer.current = true
+                      setBoardOpen(false)
+                    } else {
+                      toast.error(
+                        t(
+                          'Could not insert text. Check the message length and try again.'
+                        )
+                      )
+                    }
+                  }}
+                  retentionMinutes={status.data?.red_packet_retention_minutes}
+                  packetMessages={packetMessages}
+                  packets={packets}
+                  onOpen={setPacketId}
+                  onCreate={() => setCreateOpen(true)}
+                  onOpenEvent={setEventId}
+                  onCreateEvent={() => setEventCreateOpen(true)}
+                />
+              </div>
+            </aside>
+            {boardScrollCue.up && (
+              <div
+                aria-hidden='true'
+                data-board-scroll-fade='top'
+                className='from-background/95 pointer-events-none absolute -inset-x-1 top-0 h-6 bg-gradient-to-b to-transparent'
+              />
+            )}
+            {boardScrollCue.down && (
+              <>
+                <div
+                  aria-hidden='true'
+                  data-board-scroll-fade='bottom'
+                  className='from-background via-background/85 pointer-events-none absolute -inset-x-1 bottom-0 h-16 bg-gradient-to-t to-transparent'
+                />
+                <ScrollToBottomButton
+                  size='sm'
+                  aria-label={t('Scroll down for more')}
+                  className='bg-background/95 hover:bg-background bottom-2 rounded-full px-3 text-xs shadow-sm backdrop-blur-xs'
+                  onClick={() => {
+                    if (!boardScrollEl) return
+                    const maxScroll = Math.max(
+                      0,
+                      boardScrollEl.scrollHeight - boardScrollEl.clientHeight
+                    )
+                    const step = Math.max(
+                      240,
+                      Math.round(boardScrollEl.clientHeight * 0.75)
+                    )
+                    const nextTop = Math.min(
+                      maxScroll,
+                      boardScrollEl.scrollTop + step
+                    )
+                    const reducedMotion = window.matchMedia?.(
+                      '(prefers-reduced-motion: reduce)'
+                    ).matches
+                    if (typeof boardScrollEl.scrollTo === 'function') {
+                      boardScrollEl.scrollTo({
+                        top: nextTop,
+                        behavior: reducedMotion ? 'auto' : 'smooth',
+                      })
+                    } else {
+                      boardScrollEl.scrollTop = nextTop
+                      setBoardScrollCue({
+                        up: nextTop > 12,
+                        down: maxScroll > 12 && nextTop < maxScroll - 12,
+                      })
+                    }
+                    if (nextTop >= maxScroll - 12) {
+                      boardScrollEl.focus({ preventScroll: true })
+                    }
+                  }}
+                >
+                  {t('Scroll down for more')}
+                </ScrollToBottomButton>
+              </>
+            )}
+          </div>
         </div>
         <Dialog
           open={boardOpen}

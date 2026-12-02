@@ -125,6 +125,8 @@ func sanitizeCommunityUpload(data []byte, extension string, visual bool) ([]byte
 	return clean.Bytes(), "image/" + format, "." + format, nil
 }
 
+const maxCommunityImageAttachments = 9
+
 func UploadCommunityAttachment(c *gin.Context) {
 	store, err := helpcenter.ImageStoreFromEnv()
 	if err != nil {
@@ -138,15 +140,24 @@ func UploadCommunityAttachment(c *gin.Context) {
 		communityError(c, 503, "Chat files require a separate storage domain")
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, (10<<20)+(64<<10))
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, (maxCommunityImageAttachments*(5<<20))+(256<<10))
 	if c.Request.ParseMultipartForm(1<<20) != nil {
-		communityError(c, 400, "File exceeds 10 MiB")
+		communityError(c, 400, "Attachment exceeds the size limit")
 		return
 	}
 	defer c.Request.MultipartForm.RemoveAll()
 	files := c.Request.MultipartForm.File["file"]
 	kind := c.PostForm("kind")
-	if len(files) != 1 || (kind != "image" && kind != "sticker" && kind != "file" && kind != "avatar") {
+	if len(files) == 0 || (kind != "image" && kind != "sticker" && kind != "file" && kind != "avatar") {
+		communityError(c, 400, "Select one supported file")
+		return
+	}
+	if kind == "image" {
+		if len(files) > maxCommunityImageAttachments {
+			communityError(c, 400, "You can attach up to 9 images per message")
+			return
+		}
+	} else if len(files) != 1 {
 		communityError(c, 400, "Select one supported file")
 		return
 	}
@@ -177,35 +188,68 @@ func UploadCommunityAttachment(c *gin.Context) {
 		communityError(c, 400, "Reply target is unavailable")
 		return
 	}
-	file, err := files[0].Open()
-	if err != nil {
-		communityError(c, 400, "Could not read file")
-		return
+	type preparedUpload struct {
+		data        []byte
+		contentType string
+		ext         string
+		name        string
+		disposition string
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, (10<<20)+1))
-	if err != nil {
-		communityError(c, 400, "Could not read file")
-		return
-	}
-	data, contentType, ext, err := sanitizeCommunityUpload(data, strings.ToLower(filepath.Ext(files[0].Filename)), kind != "file")
-	if err != nil {
-		communityError(c, 400, err.Error())
-		return
-	}
-	name := filepath.Base(files[0].Filename)
-	if !utf8.ValidString(name) || len(name) > 180 || strings.ContainsAny(name, "\x00\r\n\\:") {
-		communityError(c, 400, "Invalid filename")
-		return
-	}
-	disposition := "inline"
+	prepared := make([]preparedUpload, 0, len(files))
+	readLimit := int64(5<<20) + 1
 	if kind == "file" {
-		disposition = mime.FormatMediaType("attachment", map[string]string{"filename": name})
+		readLimit = int64(10<<20) + 1
 	}
-	link, err := store.PutObject(c.Request.Context(), "community/"+uuid.NewString()+ext, data, contentType, disposition)
-	if err != nil {
-		communityError(c, 502, "File storage is unavailable")
-		return
+	for _, header := range files {
+		name := filepath.Base(header.Filename)
+		if !utf8.ValidString(name) || len(name) > 180 || strings.ContainsAny(name, "\x00\r\n\\:") {
+			communityError(c, 400, "Invalid filename")
+			return
+		}
+		file, err := header.Open()
+		if err != nil {
+			communityError(c, 400, "Could not read file")
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(file, readLimit))
+		file.Close()
+		if err != nil {
+			communityError(c, 400, "Could not read file")
+			return
+		}
+		if kind == "file" && len(data) > 10<<20 {
+			communityError(c, 400, "File exceeds 10 MiB")
+			return
+		}
+		data, contentType, ext, err := sanitizeCommunityUpload(data, strings.ToLower(filepath.Ext(header.Filename)), kind != "file")
+		if err != nil {
+			communityError(c, 400, err.Error())
+			return
+		}
+		disposition := "inline"
+		if kind == "file" {
+			disposition = mime.FormatMediaType("attachment", map[string]string{"filename": name})
+		}
+		prepared = append(prepared, preparedUpload{
+			data:        data,
+			contentType: contentType,
+			ext:         ext,
+			name:        name,
+			disposition: disposition,
+		})
+	}
+	attachments := make(model.CommunityAttachmentList, 0, len(prepared))
+	for _, item := range prepared {
+		link, err := store.PutObject(c.Request.Context(), "community/"+uuid.NewString()+item.ext, item.data, item.contentType, item.disposition)
+		if err != nil {
+			communityError(c, 502, "File storage is unavailable")
+			return
+		}
+		attachments = append(attachments, model.CommunityAttachment{
+			URL:      link,
+			Filename: item.name,
+			Size:     int64(len(item.data)),
+		})
 	}
 	identity, ok := middleware.GetSessionAuthIdentity(c)
 	if !ok {
@@ -221,17 +265,29 @@ func UploadCommunityAttachment(c *gin.Context) {
 		communityError(c, 403, "Community chat is disabled")
 		return
 	}
+	primary := attachments[0]
 	if kind == "avatar" {
-		profile := model.CommunityProfile{UserID: c.GetInt("id"), Avatar: link}
+		profile := model.CommunityProfile{UserID: c.GetInt("id"), Avatar: primary.URL}
 		if err = model.DB.Clauses(clause.OnConflict{UpdateAll: true}).Create(&profile).Error; err != nil {
 			communityError(c, 500, "Could not save avatar")
 			return
 		}
-		c.JSON(200, gin.H{"success": true, "data": gin.H{"url": link}})
+		c.JSON(200, gin.H{"success": true, "data": gin.H{"url": primary.URL}})
 		return
 	}
 
-	message := model.CommunityMessage{ClientID: clientID, ReplyToID: replyToID, Text: text, Kind: kind, URL: link, Filename: name, Size: int64(len(data))}
+	message := model.CommunityMessage{
+		ClientID:  clientID,
+		ReplyToID: replyToID,
+		Text:      text,
+		Kind:      kind,
+		URL:       primary.URL,
+		Filename:  primary.Filename,
+		Size:      primary.Size,
+	}
+	if len(attachments) > 1 {
+		message.Attachments = attachments
+	}
 	if err = model.CreateCommunityMessage(c.GetInt("id"), &message); err != nil {
 		if errors.Is(err, model.ErrCommunityReplyUnavailable) {
 			communityError(c, 400, "Reply target is unavailable")

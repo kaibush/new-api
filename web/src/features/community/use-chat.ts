@@ -82,6 +82,7 @@ function mergeChatHistory(
           url: '',
           filename: '',
           size: 0,
+          attachments: undefined,
           reply_to_id: undefined,
           reply: undefined,
           event: undefined,
@@ -189,7 +190,13 @@ export function useChat(
   )
   const previewURLs = useRef(new Set<string>())
   useEffect(() => {
-    const active = new Set(outgoing.map((message) => message.url))
+    const active = new Set<string>()
+    for (const message of outgoing) {
+      if (message.url) active.add(message.url)
+      for (const item of message.attachments ?? []) {
+        if (item.url) active.add(item.url)
+      }
+    }
     for (const url of previewURLs.current) {
       if (!active.has(url)) {
         URL.revokeObjectURL(url)
@@ -397,6 +404,9 @@ export function useChat(
         })
       }
       if (message.url.startsWith('blob:')) previewURLs.current.add(message.url)
+      for (const item of message.attachments ?? []) {
+        if (item.url.startsWith('blob:')) previewURLs.current.add(item.url)
+      }
       setOutgoing((current) => [...current, message])
     },
     onSent: (clientId: string, message: ChatMessage) => {

@@ -3484,3 +3484,332 @@ test('a mobile board action appends to the draft, closes the board and returns f
   await waitFor(() => expect(draft).toHaveFocus())
   expect(api.post).not.toHaveBeenCalled()
 })
+
+test('repeated pastes stage multiple image thumbnails, open fullscreen preview with navigation, and remove individually', async () => {
+  const user = userEvent.setup()
+  const toastError = vi.spyOn(toast, 'error')
+  let blobIndex = 0
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(
+    () => `blob:staged-${++blobIndex}`
+  )
+  const revokeSpy = vi
+    .spyOn(URL, 'revokeObjectURL')
+    .mockImplementation(() => {})
+  show(<CommunityChat />)
+  const editor = await screen.findByRole('textbox', { name: 'Message' })
+  const first = new File(['png1'], 'shot-1.png', { type: 'image/png' })
+  const second = new File(['png2'], 'shot-2.png', { type: 'image/png' })
+  const third = new File(['png3'], 'shot-3.png', { type: 'image/png' })
+
+  fireEvent.paste(editor, {
+    clipboardData: {
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => first }],
+    },
+  })
+  fireEvent.paste(editor, {
+    clipboardData: {
+      items: [
+        { kind: 'file', type: 'image/png', getAsFile: () => second },
+        { kind: 'file', type: 'image/png', getAsFile: () => third },
+      ],
+    },
+  })
+
+  expect(await screen.findAllByAltText('Pending image')).toHaveLength(3)
+  expect(toastError).not.toHaveBeenCalled()
+
+  const secondThumb = screen.getByRole('button', { name: 'shot-2.png' })
+  await user.click(secondThumb)
+  const dialog = await screen.findByRole('dialog', { name: 'Image Preview' })
+  expect(dialog).toHaveClass('inset-0', 'h-dvh', 'w-dvw', 'max-w-none')
+  expect(within(dialog).getByAltText('shot-2.png')).toHaveAttribute(
+    'src',
+    'blob:staged-2'
+  )
+
+  await user.click(within(dialog).getByRole('button', { name: 'Next image' }))
+  expect(within(dialog).getByAltText('shot-3.png')).toHaveAttribute(
+    'src',
+    'blob:staged-3'
+  )
+
+  await user.keyboard('{ArrowLeft}')
+  expect(within(dialog).getByAltText('shot-2.png')).toHaveAttribute(
+    'src',
+    'blob:staged-2'
+  )
+
+  await user.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  expect(secondThumb).toHaveFocus()
+
+  const removeButtons = screen.getAllByRole('button', {
+    name: 'Remove attachment',
+  })
+  await user.click(removeButtons[0])
+  expect(screen.getAllByAltText('Pending image')).toHaveLength(2)
+  expect(revokeSpy).toHaveBeenCalledWith('blob:staged-1')
+  expect(revokeSpy).not.toHaveBeenCalledWith('blob:staged-2')
+  expect(revokeSpy).not.toHaveBeenCalledWith('blob:staged-3')
+})
+
+test('submitting multiple staged images uploads them in one request, restores all on failure, and reuses client_id on retry', async () => {
+  const user = userEvent.setup()
+  let blobIndex = 0
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(
+    () => `blob:multi-${++blobIndex}`
+  )
+  const revokeSpy = vi
+    .spyOn(URL, 'revokeObjectURL')
+    .mockImplementation(() => {})
+  vi.mocked(api.post).mockRejectedValueOnce(new Error('network blip'))
+  show(<CommunityChat />)
+  const editor = await screen.findByRole('textbox', { name: 'Message' })
+  act(() =>
+    FakeSocket.instances[0].onmessage?.({
+      data: JSON.stringify({ type: 'history', messages: [] }),
+    })
+  )
+
+  const a = new File(['a'], 'a.png', { type: 'image/png' })
+  const b = new File(['b'], 'b.png', { type: 'image/png' })
+  await user.click(screen.getByRole('button', { name: 'Image' }))
+  const fileInput = screen.getByLabelText('Upload attachment')
+  expect(fileInput).toHaveAttribute('multiple')
+  await user.upload(fileInput, [a, b])
+  expect(await screen.findAllByAltText('Pending image')).toHaveLength(2)
+
+  await user.type(editor, 'Two screenshots')
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+  await screen.findByRole('button', { name: 'Send' })
+
+  expect(editor).toHaveValue('Two screenshots')
+  expect(await screen.findAllByAltText('Pending image')).toHaveLength(2)
+  // Optimistic blob URLs from the failed attempt were cleaned up.
+  expect(revokeSpy).toHaveBeenCalledWith('blob:multi-3')
+  expect(revokeSpy).toHaveBeenCalledWith('blob:multi-4')
+
+  await user.click(screen.getByRole('button', { name: 'Send' }))
+  await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2))
+  await waitFor(() =>
+    expect(screen.queryByAltText('Pending image')).not.toBeInTheDocument()
+  )
+
+  const firstAttempt = vi.mocked(api.post).mock.calls[0][1] as FormData
+  const secondAttempt = vi.mocked(api.post).mock.calls[1][1] as FormData
+  expect(secondAttempt.get('kind')).toBe('image')
+  expect(secondAttempt.get('text')).toBe('Two screenshots')
+  expect(secondAttempt.get('client_id')).toBe(firstAttempt.get('client_id'))
+  expect(
+    secondAttempt.getAll('file').map((file) => (file as File).name)
+  ).toEqual(['a.png', 'b.png'])
+})
+
+test('caps staged images at 9 and keeps non-image file attachments exclusive', async () => {
+  const user = userEvent.setup()
+  const toastError = vi.spyOn(toast, 'error')
+  let blobIndex = 0
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(
+    () => `blob:cap-${++blobIndex}`
+  )
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  show(<CommunityChat />)
+  const editor = await screen.findByRole('textbox', { name: 'Message' })
+
+  const tenImages = Array.from(
+    { length: 10 },
+    (_, i) => new File([`img-${i}`], `img-${i + 1}.png`, { type: 'image/png' })
+  )
+  fireEvent.paste(editor, {
+    clipboardData: {
+      items: tenImages.map((file) => ({
+        kind: 'file',
+        type: 'image/png',
+        getAsFile: () => file,
+      })),
+    },
+  })
+
+  expect(await screen.findAllByAltText('Pending image')).toHaveLength(9)
+  expect(toastError).toHaveBeenCalledWith(
+    'You can attach up to 9 images per message'
+  )
+  expect(screen.getByRole('button', { name: 'Image' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'File' })).toBeDisabled()
+
+  for (const button of screen.getAllByRole('button', {
+    name: 'Remove attachment',
+  })) {
+    await user.click(button)
+  }
+  expect(screen.queryByAltText('Pending image')).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'File' }))
+  await user.upload(
+    screen.getByLabelText('Upload attachment'),
+    new File(['zip'], 'bundle.zip', { type: 'application/zip' })
+  )
+  expect(await screen.findByText('bundle.zip')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Image' })).toBeDisabled()
+
+  toastError.mockClear()
+  fireEvent.paste(editor, {
+    clipboardData: {
+      items: [
+        {
+          kind: 'file',
+          type: 'image/png',
+          getAsFile: () => new File(['p'], 'extra.png', { type: 'image/png' }),
+        },
+      ],
+    },
+  })
+  expect(toastError).toHaveBeenCalledWith('Remove the pending attachment first')
+})
+
+test('multi-image messages render clickable thumbnails for fullscreen preview and redact on deletion', async () => {
+  const user = userEvent.setup()
+  show(<CommunityChat />)
+  await screen.findByRole('textbox', { name: 'Message' })
+  act(() =>
+    FakeSocket.instances[0].onmessage?.({
+      data: JSON.stringify({
+        type: 'history',
+        messages: [
+          {
+            id: 501,
+            user_id: 2,
+            name: 'Bob',
+            avatar: '',
+            text: 'Look at these',
+            kind: 'image',
+            url: 'https://files.example.com/1.png',
+            filename: '1.png',
+            size: 100,
+            attachments: [
+              {
+                url: 'https://files.example.com/1.png',
+                filename: '1.png',
+                size: 100,
+              },
+              {
+                url: 'https://files.example.com/2.png',
+                filename: '2.png',
+                size: 200,
+              },
+            ],
+            created_at: 1700000000,
+            deleted: false,
+          },
+        ],
+      }),
+    })
+  )
+
+  const secondThumb = screen.getByRole('button', { name: '2.png' })
+  await user.click(secondThumb)
+  const dialog = await screen.findByRole('dialog', { name: 'Image Preview' })
+  expect(dialog).toHaveClass('inset-0', 'h-dvh', 'w-dvw', 'max-w-none')
+  expect(within(dialog).getByAltText('2.png')).toHaveAttribute(
+    'src',
+    'https://files.example.com/2.png'
+  )
+
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Previous image' })
+  )
+  expect(within(dialog).getByAltText('1.png')).toHaveAttribute(
+    'src',
+    'https://files.example.com/1.png'
+  )
+
+  await user.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  expect(screen.getByRole('button', { name: '1.png' })).toHaveFocus()
+
+  act(() =>
+    FakeSocket.instances[0].onmessage?.({
+      data: JSON.stringify({
+        type: 'history',
+        messages: [],
+        deleted_ids: [501],
+      }),
+    })
+  )
+  expect(
+    screen.queryByRole('button', { name: '1.png' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: '2.png' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('Message deleted')).toBeInTheDocument()
+})
+
+test('community board shows a clickable scroll-down cue only while overflowing and hides it at the bottom', async () => {
+  const user = userEvent.setup()
+  show(<CommunityChat />)
+  const board = await screen.findByRole('complementary', {
+    name: 'Community board',
+  })
+  const wrapper = board.parentElement as HTMLElement
+  expect(board).toHaveClass('no-scrollbar', 'overflow-y-auto')
+
+  let scrollHeight = 400
+  const clientHeight = 500
+  Object.defineProperty(board, 'scrollHeight', {
+    configurable: true,
+    get: () => scrollHeight,
+  })
+  Object.defineProperty(board, 'clientHeight', {
+    configurable: true,
+    get: () => clientHeight,
+  })
+  board.scrollTop = 0
+  fireEvent(window, new Event('resize'))
+  expect(
+    screen.queryByRole('button', { name: 'Scroll down for more' })
+  ).not.toBeInTheDocument()
+  expect(wrapper.querySelector('[data-board-scroll-fade]')).toBeNull()
+
+  scrollHeight = 1200
+  fireEvent(window, new Event('resize'))
+  const cue = await screen.findByRole('button', {
+    name: 'Scroll down for more',
+  })
+  expect(
+    wrapper.querySelector('[data-board-scroll-fade="bottom"]')
+  ).toBeInTheDocument()
+  expect(wrapper.querySelector('[data-board-scroll-fade="top"]')).toBeNull()
+
+  await user.click(cue)
+  expect(board.scrollTop).toBe(375)
+  expect(
+    wrapper.querySelector('[data-board-scroll-fade="top"]')
+  ).toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Scroll down for more' })
+  ).toBeInTheDocument()
+
+  await user.click(cue)
+  expect(board.scrollTop).toBe(700)
+  expect(
+    screen.queryByRole('button', { name: 'Scroll down for more' })
+  ).not.toBeInTheDocument()
+  expect(wrapper.querySelector('[data-board-scroll-fade="bottom"]')).toBeNull()
+  expect(
+    wrapper.querySelector('[data-board-scroll-fade="top"]')
+  ).toBeInTheDocument()
+  expect(board).toHaveFocus()
+
+  board.scrollTop = 0
+  fireEvent.scroll(board)
+  expect(
+    await screen.findByRole('button', { name: 'Scroll down for more' })
+  ).toBeInTheDocument()
+  expect(wrapper.querySelector('[data-board-scroll-fade="top"]')).toBeNull()
+})

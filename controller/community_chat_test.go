@@ -1819,3 +1819,263 @@ func TestCommunityBoardPublication(t *testing.T) {
 		})
 	}
 }
+
+func TestCommunityMultiImageAttachments(t *testing.T) {
+	type legacyCommunityMessage struct {
+		ClientID  *string `gorm:"type:varchar(36);uniqueIndex:idx_community_sender_request,priority:2"`
+		IsBot     bool
+		ReplyToID *int64
+		ID        int64  `gorm:"primaryKey"`
+		UserID    int    `gorm:"index;uniqueIndex:idx_community_sender_request,priority:1"`
+		Name      string `gorm:"type:varchar(80)"`
+		Avatar    string `gorm:"type:text"`
+		Text      string `gorm:"type:text"`
+		Kind      string `gorm:"type:varchar(16)"`
+		URL       string `gorm:"type:text"`
+		Filename  string `gorm:"type:varchar(255)"`
+		Size      int64
+		CreatedAt int64 `gorm:"index"`
+		Deleted   bool
+	}
+	makePNG := func(w, h int) []byte {
+		var buf bytes.Buffer
+		require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h))))
+		return buf.Bytes()
+	}
+
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			if dialect != "sqlite" && os.Getenv("TEST_"+strings.ToUpper(dialect)+"_DSN") == "" {
+				t.Skip("database DSN not configured")
+			}
+			t.Setenv("TEST_SECURITY_DIALECT", dialect)
+			for _, upgrade := range []bool{false, true} {
+				t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
+					user, _ := setupSecurityEnrollmentTest(t)
+					legacyClientID := "10000000-0000-4000-8000-000000000001"
+					legacy := legacyCommunityMessage{
+						ClientID:  &legacyClientID,
+						UserID:    user.Id,
+						Name:      "Legacy user",
+						Text:      "Before multi-image",
+						Kind:      "image",
+						URL:       "https://cdn.example/community/legacy.png",
+						Filename:  "legacy.png",
+						Size:      42,
+						CreatedAt: time.Now().Unix(),
+					}
+					if upgrade {
+						require.NoError(t, model.DB.Table("community_messages").AutoMigrate(&legacyCommunityMessage{}))
+						require.NoError(t, model.DB.Table("community_messages").Create(&legacy).Error)
+					}
+					migrations := []any{&model.CommunityConfig{}, &model.CommunityMessage{}, &model.CommunityProfile{}, &model.CommunityBotFeedback{}}
+					for range 2 {
+						require.NoError(t, model.DB.AutoMigrate(migrations...))
+					}
+					if upgrade {
+						var preserved model.CommunityMessage
+						require.NoError(t, model.DB.First(&preserved, legacy.ID).Error)
+						assert.Equal(t, legacy.URL, preserved.URL)
+						assert.Equal(t, legacy.Filename, preserved.Filename)
+						assert.Empty(t, preserved.Attachments)
+						dup := preserved
+						dup.ID = 0
+						assert.Error(t, model.DB.Create(&dup).Error)
+					}
+
+					require.NoError(t, model.SaveCommunityConfig(model.CommunityConfig{Enabled: true, BotName: "helper"}))
+					var putCount int
+					storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						putCount++
+						assert.Equal(t, http.MethodPut, r.Method)
+						assert.True(t, strings.HasPrefix(r.URL.Path, "/chat-bucket/community/"))
+						w.WriteHeader(http.StatusOK)
+					}))
+					defer storage.Close()
+					for name, value := range map[string]string{
+						"HELP_CENTER_IMAGE_S3_ENDPOINT":   storage.URL,
+						"HELP_CENTER_IMAGE_S3_BUCKET":     "chat-bucket",
+						"HELP_CENTER_IMAGE_S3_ACCESS_KEY": "fake-access",
+						"HELP_CENTER_IMAGE_S3_SECRET_KEY": "fake-secret",
+						"HELP_CENTER_IMAGE_PUBLIC_URL":    "https://cdn.example",
+					} {
+						t.Setenv(name, value)
+					}
+					session, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "multi-img-test")
+					require.NoError(t, err)
+					router := gin.New()
+					router.POST("/api/community/attachments", middleware.UserAuth(), CommunityAccess, UploadCommunityAttachment)
+
+					upload := func(kind, text, clientID string, files []struct {
+						name string
+						data []byte
+					}) *httptest.ResponseRecorder {
+						var body bytes.Buffer
+						writer := multipart.NewWriter(&body)
+						require.NoError(t, writer.WriteField("kind", kind))
+						require.NoError(t, writer.WriteField("text", text))
+						if clientID != "" {
+							require.NoError(t, writer.WriteField("client_id", clientID))
+						}
+						for _, f := range files {
+							part, e := writer.CreateFormFile("file", f.name)
+							require.NoError(t, e)
+							_, e = part.Write(f.data)
+							require.NoError(t, e)
+						}
+						require.NoError(t, writer.Close())
+						req := httptest.NewRequest(http.MethodPost, "/api/community/attachments", &body)
+						req.Header.Set("Authorization", "Bearer "+session.AccessToken)
+						req.Header.Set("Content-Type", writer.FormDataContentType())
+						rr := httptest.NewRecorder()
+						router.ServeHTTP(rr, req)
+						return rr
+					}
+
+					validPNG := makePNG(2, 2)
+
+					// Reject batches exceeding 9 images without writing to object storage.
+					tooMany := make([]struct {
+						name string
+						data []byte
+					}, 10)
+					for i := range tooMany {
+						tooMany[i] = struct {
+							name string
+							data []byte
+						}{fmt.Sprintf("img-%d.png", i), validPNG}
+					}
+					rr := upload("image", "too many", "", tooMany)
+					assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+					assert.Zero(t, putCount)
+
+					// Reject mixed batch with an invalid image before uploading any file.
+					rr = upload("image", "mixed", "", []struct {
+						name string
+						data []byte
+					}{
+						{"ok.png", validPNG},
+						{"bad.png", []byte("not-a-png")},
+					})
+					assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+					assert.Zero(t, putCount)
+
+					// Reject multiple files for non-image kinds.
+					for _, nonMultiKind := range []string{"file", "sticker", "avatar"} {
+						rr = upload(nonMultiKind, "", "", []struct {
+							name string
+							data []byte
+						}{
+							{"a.png", validPNG},
+							{"b.png", validPNG},
+						})
+						assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+					}
+					assert.Zero(t, putCount)
+
+					// Upload 3 images in one message.
+					multiClientID := "20000000-0000-4000-8000-000000000002"
+					rr = upload("image", "Three screenshots", multiClientID, []struct {
+						name string
+						data []byte
+					}{
+						{"first.png", makePNG(2, 2)},
+						{"second.png", makePNG(3, 2)},
+						{"third.png", makePNG(2, 3)},
+					})
+					require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+					assert.Equal(t, 3, putCount)
+
+					var multiResp struct {
+						Data model.CommunityMessage `json:"data"`
+					}
+					require.NoError(t, common.Unmarshal(rr.Body.Bytes(), &multiResp))
+					assert.Equal(t, "image", multiResp.Data.Kind)
+					assert.Equal(t, "Three screenshots", multiResp.Data.Text)
+					assert.Equal(t, "first.png", multiResp.Data.Filename)
+					require.Len(t, multiResp.Data.Attachments, 3)
+					assert.Equal(t, multiResp.Data.Attachments[0].URL, multiResp.Data.URL)
+					assert.Equal(t, []string{"first.png", "second.png", "third.png"}, []string{
+						multiResp.Data.Attachments[0].Filename,
+						multiResp.Data.Attachments[1].Filename,
+						multiResp.Data.Attachments[2].Filename,
+					})
+					for _, att := range multiResp.Data.Attachments {
+						assert.True(t, strings.HasPrefix(att.URL, "https://cdn.example/community/"))
+						assert.Positive(t, att.Size)
+					}
+
+					// Idempotent client_id replay returns the stored multi-image message.
+					replay := upload("image", "Three screenshots", multiClientID, []struct {
+						name string
+						data []byte
+					}{
+						{"first.png", validPNG},
+						{"second.png", validPNG},
+					})
+					require.Equal(t, http.StatusOK, replay.Code, replay.Body.String())
+					var replayResp struct {
+						Data model.CommunityMessage `json:"data"`
+					}
+					require.NoError(t, common.Unmarshal(replay.Body.Bytes(), &replayResp))
+					assert.Equal(t, multiResp.Data.ID, replayResp.Data.ID)
+					assert.Equal(t, multiResp.Data.Attachments, replayResp.Data.Attachments)
+
+					// Single-image upload keeps Attachments empty while populating primary fields.
+					rr = upload("image", "One screenshot", "", []struct {
+						name string
+						data []byte
+					}{{"solo.png", validPNG}})
+					require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+					var soloResp struct {
+						Data model.CommunityMessage `json:"data"`
+					}
+					require.NoError(t, common.Unmarshal(rr.Body.Bytes(), &soloResp))
+					assert.Equal(t, "solo.png", soloResp.Data.Filename)
+					assert.NotEmpty(t, soloResp.Data.URL)
+					assert.Empty(t, soloResp.Data.Attachments)
+
+					// Public history returns attachments before moderation.
+					history, err := model.CommunityMessageHistory(0, 50, false)
+					require.NoError(t, err)
+					var found *model.CommunityMessage
+					for i := range history.Items {
+						if history.Items[i].ID == multiResp.Data.ID {
+							found = &history.Items[i]
+							break
+						}
+					}
+					require.NotNil(t, found)
+					assert.Equal(t, multiResp.Data.Attachments, found.Attachments)
+
+					// Deleting the message redacts attachments in public history but retains them in admin archive.
+					require.NoError(t, model.DB.Model(&model.CommunityMessage{}).Where("id = ?", multiResp.Data.ID).Update("deleted", true).Error)
+					publicAfter, err := model.CommunityMessageHistory(0, 50, false)
+					require.NoError(t, err)
+					found = nil
+					for i := range publicAfter.Items {
+						if publicAfter.Items[i].ID == multiResp.Data.ID {
+							found = &publicAfter.Items[i]
+							break
+						}
+					}
+					require.NotNil(t, found)
+					assert.Empty(t, found.URL)
+					assert.Empty(t, found.Attachments)
+
+					archiveAfter, err := model.CommunityMessageHistory(0, 50, true)
+					require.NoError(t, err)
+					found = nil
+					for i := range archiveAfter.Items {
+						if archiveAfter.Items[i].ID == multiResp.Data.ID {
+							found = &archiveAfter.Items[i]
+							break
+						}
+					}
+					require.NotNil(t, found)
+					assert.Equal(t, multiResp.Data.Attachments, found.Attachments)
+				})
+			}
+		})
+	}
+}
