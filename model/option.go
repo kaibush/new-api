@@ -231,7 +231,7 @@ func validateOptionValue(key string, value string) error {
 	if key == CommunityBoardOptionKey {
 		return errors.New("use the community board publication endpoint")
 	}
-	if key == FrontendReleaseOptionKey {
+	if key == FrontendReleaseOptionKey || key == FrontendReleaseHistoryOptionKey {
 		return errors.New("use the frontend release publication endpoint")
 	}
 	if err := operation_setting.ValidateMonthlyTopUpLimitOption(key, value); err != nil {

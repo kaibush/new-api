@@ -86,7 +86,7 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if k == model.InputAuditReviewOption || k == model.FilterPolicyKey || strings.HasPrefix(k, "checkin_setting.") || k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "request_plugin_setting.allowlist" {
+		if k == model.InputAuditReviewOption || k == model.FilterPolicyKey || k == model.FrontendReleaseOptionKey || k == model.FrontendReleaseHistoryOptionKey || strings.HasPrefix(k, "checkin_setting.") || k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "request_plugin_setting.allowlist" {
 			continue
 		}
 		value := common.Interface2String(v)

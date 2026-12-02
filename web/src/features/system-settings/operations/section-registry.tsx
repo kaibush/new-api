@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { FrontendReleaseManagement } from '@/features/frontend-release/release-management'
+
 import { SystemBehaviorSection } from '../general/system-behavior-section'
 import { EmailSettingsSection } from '../integrations/email-settings-section'
 import { GrokIQSection } from '../integrations/grok-iq-section'
@@ -148,6 +150,11 @@ const OPERATIONS_SECTIONS = [
         startTime={startTime}
       />
     ),
+  },
+  {
+    id: 'releases',
+    titleKey: 'Version releases',
+    build: () => <FrontendReleaseManagement />,
   },
 ] as const
 

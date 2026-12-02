@@ -268,6 +268,9 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			optionRoute.GET("/frontend-release", middleware.DisableCache(), controller.GetFrontendRelease)
 			optionRoute.POST("/frontend-release", middleware.DisableCache(), middleware.UserCriticalRateLimit("frontend-release"), controller.PublishFrontendRelease)
+			optionRoute.GET("/frontend-releases", middleware.DisableCache(), controller.ListFrontendReleases)
+			optionRoute.DELETE("/frontend-release/:revision", middleware.DisableCache(), middleware.UserCriticalRateLimit("frontend-release-delete"), controller.DeleteFrontendRelease)
+			optionRoute.POST("/frontend-release/delete", middleware.DisableCache(), middleware.UserCriticalRateLimit("frontend-release-delete"), controller.DeleteFrontendReleases)
 			optionRoute.GET("/", controller.GetOptions)
 			optionRoute.GET("/checkin", middleware.DisableCache(), controller.GetCheckinSettings)
 			optionRoute.PUT("/checkin", middleware.DisableCache(), controller.UpdateCheckinSettings)

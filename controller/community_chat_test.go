@@ -1654,9 +1654,12 @@ func TestFrontendReleaseNotifications(t *testing.T) {
 			require.NoError(t, err)
 			router := gin.New()
 			router.GET("/ws", CommunityWebSocket)
+			router.GET("/releases", middleware.RootAuth(), ListFrontendReleases)
 			router.POST("/publish", middleware.RootAuth(), PublishFrontendRelease)
-			request := func(token, body string, want int) *httptest.ResponseRecorder {
-				req := httptest.NewRequest("POST", "/publish", strings.NewReader(body))
+			router.DELETE("/release/:revision", middleware.RootAuth(), DeleteFrontendRelease)
+			router.POST("/release/delete", middleware.RootAuth(), DeleteFrontendReleases)
+			send := func(method, target, token, body string, want int) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, target, strings.NewReader(body))
 				req.Header.Set("Content-Type", "application/json")
 				if token != "" {
 					req.Header.Set("Authorization", "Bearer "+token)
@@ -1666,11 +1669,40 @@ func TestFrontendReleaseNotifications(t *testing.T) {
 				require.Equal(t, want, rr.Code, rr.Body.String())
 				return rr
 			}
-			request("", `{"version":"v1"}`, 401)
-			request(member.AccessToken, `{"version":"v1"}`, 403)
-			request(admin.AccessToken, `{"version":" "}`, 400)
-			request(admin.AccessToken, `{"version":"`+strings.Repeat("x", 81)+`"}`, 400)
-			request(admin.AccessToken, `{"version":"v1","notes":"`+strings.Repeat("x", 2001)+`"}`, 400)
+			decodeList := func(rr *httptest.ResponseRecorder) model.FrontendReleaseList {
+				var resp struct {
+					Success bool                      `json:"success"`
+					Data    model.FrontendReleaseList `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(rr.Body.Bytes(), &resp))
+				require.True(t, resp.Success)
+				return resp.Data
+			}
+			send("POST", "/publish", "", `{"version":"v1"}`, 401)
+			send("POST", "/publish", member.AccessToken, `{"version":"v1"}`, 403)
+			send("GET", "/releases", member.AccessToken, "", 403)
+			send("DELETE", "/release/1", member.AccessToken, "", 403)
+			send("POST", "/release/delete", member.AccessToken, `{"revisions":[1]}`, 403)
+			send("POST", "/publish", admin.AccessToken, `{"version":" "}`, 400)
+			send("POST", "/publish", admin.AccessToken, `{"version":"`+strings.Repeat("x", 81)+`"}`, 400)
+			send("POST", "/publish", admin.AccessToken, `{"version":"v1","notes":"`+strings.Repeat("x", 2001)+`"}`, 400)
+			send("DELETE", "/release/0", admin.AccessToken, "", 400)
+			send("DELETE", "/release/abc", admin.AccessToken, "", 400)
+			send("DELETE", "/release/99", admin.AccessToken, "", 404)
+			send("POST", "/release/delete", admin.AccessToken, `{"revisions":[]}`, 400)
+			send("POST", "/release/delete", admin.AccessToken, `{"revisions":[0]}`, 400)
+			// Verify legacy single-record option (without history row) backfills seamlessly.
+			require.NoError(t, model.DB.Create(&model.Option{
+				Key:   model.FrontendReleaseOptionKey,
+				Value: `{"revision":1,"version":"legacy-v1","notes":"Initial gateway upgrade","published_at":1700000000}`,
+			}).Error)
+			legacyList := decodeList(send("GET", "/releases", admin.AccessToken, "", 200))
+			assert.EqualValues(t, 1, legacyList.Current.Revision)
+			assert.Equal(t, "legacy-v1", legacyList.Current.Version)
+			assert.EqualValues(t, 1, legacyList.LastRevision)
+			require.Len(t, legacyList.Items, 1)
+			assert.Equal(t, "legacy-v1", legacyList.Items[0].Version)
+
 			server := httptest.NewServer(router)
 			defer server.Close()
 			connect := func() *websocket.Conn {
@@ -1695,21 +1727,53 @@ func TestFrontendReleaseNotifications(t *testing.T) {
 			}
 			conn := connect()
 			defer conn.Close()
-			assert.Zero(t, read(conn).Revision)
-			request(admin.AccessToken, `{"version":" v1 ","notes":"First update"}`, 200)
-			first := read(conn)
-			assert.EqualValues(t, 1, first.Revision)
-			assert.Equal(t, "v1", first.Version)
-			assert.Equal(t, "First update", first.Notes)
-			request(admin.AccessToken, `{"version":"v1","notes":"Second publication"}`, 200)
+			assert.EqualValues(t, 1, read(conn).Revision)
+			send("POST", "/publish", admin.AccessToken, `{"version":" v2 ","notes":"First update"}`, 200)
 			second := read(conn)
 			assert.EqualValues(t, 2, second.Revision)
+			assert.Equal(t, "v2", second.Version)
+			assert.Equal(t, "First update", second.Notes)
+			send("POST", "/publish", admin.AccessToken, `{"version":"v3","notes":"Second publication"}`, 200)
+			third := read(conn)
+			assert.EqualValues(t, 3, third.Revision)
+
+			// Deleting a historical release keeps the active release intact.
+			afterHistoricalDelete := decodeList(send("DELETE", "/release/1", admin.AccessToken, "", 200))
+			assert.EqualValues(t, 3, afterHistoricalDelete.Current.Revision)
+			assert.EqualValues(t, 3, afterHistoricalDelete.LastRevision)
+			require.Len(t, afterHistoricalDelete.Items, 2)
+			assert.EqualValues(t, 3, afterHistoricalDelete.Items[0].Revision)
+			assert.EqualValues(t, 2, afterHistoricalDelete.Items[1].Revision)
+
+			// Deleting the active release falls back to the newest surviving release while keeping last_revision monotonic.
+			afterActiveDelete := decodeList(send("DELETE", "/release/3", admin.AccessToken, "", 200))
+			assert.EqualValues(t, 2, afterActiveDelete.Current.Revision)
+			assert.EqualValues(t, 3, afterActiveDelete.LastRevision)
+			require.Len(t, afterActiveDelete.Items, 1)
+			assert.EqualValues(t, 2, afterActiveDelete.Items[0].Revision)
+
+			// Batch deleting the last remaining release clears active state but preserves last_revision.
+			afterClear := decodeList(send("POST", "/release/delete", admin.AccessToken, `{"revisions":[2]}`, 200))
+			assert.Zero(t, afterClear.Current.Revision)
+			assert.EqualValues(t, 3, afterClear.LastRevision)
+			assert.Empty(t, afterClear.Items)
+
+			// Next publish advances beyond the highest historical revision (4, never reusing 3).
+			send("POST", "/publish", admin.AccessToken, `{"version":"v4","notes":"After cleanup"}`, 200)
+			var fourth model.FrontendRelease
+			for fourth.Revision != 4 {
+				fourth = read(conn)
+			}
+			assert.EqualValues(t, 4, fourth.Revision)
+			assert.Equal(t, "v4", fourth.Version)
+
 			// Reconnect delivers the persisted snapshot, not only future publications.
 			require.NoError(t, conn.Close())
 			reconnected := connect()
 			defer reconnected.Close()
-			assert.Equal(t, second, read(reconnected))
+			assert.Equal(t, fourth, read(reconnected))
 			require.Error(t, model.UpdateOption(model.FrontendReleaseOptionKey, `{}`))
+			require.Error(t, model.UpdateOption(model.FrontendReleaseHistoryOptionKey, `[]`))
 			var untouched model.Option
 			require.NoError(t, model.DB.Where(&model.Option{Key: "Notice"}).First(&untouched).Error)
 			assert.Equal(t, "existing notice", untouched.Value)
