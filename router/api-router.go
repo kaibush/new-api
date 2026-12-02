@@ -257,6 +257,7 @@ func SetApiRouter(router *gin.Engine) {
 		communityRoute.POST("/red-packets", controller.CommunityAccess, middleware.AdminAuth(), middleware.UserCriticalRateLimit("community-red-packet-create"), controller.CreateCommunityRedPacket)
 		communityRoute.POST("/red-packets/:id/claim", controller.CommunityAccess, middleware.UserCriticalRateLimit("community-red-packet-claim"), controller.ClaimCommunityRedPacket)
 		communityRoute.GET("/messages", controller.GetCommunityMessages)
+		communityRoute.GET("/messages/:id/preview", controller.CommunityAccess, controller.PreviewCommunityAttachment)
 		communityRoute.GET("/bot-feedback", middleware.AdminAuth(), controller.GetCommunityBotFeedback)
 		communityRoute.GET("/history", middleware.AdminAuth(), controller.GetCommunityHistory)
 		communityRoute.POST("/messages", controller.CommunityAccess, middleware.CommunityRateLimit(false), controller.SendCommunityMessage)

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +18,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/google/uuid"
 )
+
+var ErrObjectNotFound = errors.New("Object not found")
+
+const emptyPayloadSHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 // ImageStore uses a dedicated public bucket or CDN; URLs never contain credentials
 // or expiring signatures. HELP_CENTER_IMAGE_PUBLIC_URL points to the bucket root.
@@ -76,7 +81,7 @@ func (store ImageStore) PutObject(ctx context.Context, key string, data []byte, 
 	if err != nil {
 		return "", errors.New("Could not sign image storage request")
 	}
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(request)
 	if err != nil {
 		return "", errors.New("Image storage is unavailable")
@@ -86,4 +91,46 @@ func (store ImageStore) PutObject(ctx context.Context, key string, data []byte, 
 		return "", errors.New("Image storage rejected the upload")
 	}
 	return strings.TrimRight(store.PublicURL, "/") + "/" + key, nil
+}
+
+// ExtractCommunityKey extracts and validates a relative community/ object key
+// belonging to this store's configured public URL.
+func (store ImageStore) ExtractCommunityKey(rawURL string) (string, bool) {
+	prefix := strings.TrimRight(store.PublicURL, "/") + "/"
+	key, ok := strings.CutPrefix(rawURL, prefix)
+	if !ok || !strings.HasPrefix(key, "community/") || len(key) <= len("community/") {
+		return "", false
+	}
+	if strings.ContainsAny(key, "\\?#\x00\r\n") || strings.Contains(key, "..") || strings.Contains(key, "//") {
+		return "", false
+	}
+	return key, true
+}
+
+// OpenObject streams an object from the configured bucket using a SigV4 GET request.
+func (store ImageStore) OpenObject(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	endpoint := strings.TrimRight(store.Endpoint, "/") + "/" + store.Bucket + "/" + key
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, 0, errors.New("Invalid image storage request")
+	}
+	request.Header.Set("X-Amz-Content-Sha256", emptyPayloadSHA256)
+	err = v4.NewSigner().SignHTTP(ctx, aws.Credentials{AccessKeyID: store.AccessKey, SecretAccessKey: store.SecretKey}, request, emptyPayloadSHA256, "s3", store.Region, time.Now())
+	if err != nil {
+		return nil, 0, errors.New("Could not sign image storage request")
+	}
+	client := &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, 0, errors.New("Image storage is unavailable")
+	}
+	if response.StatusCode == http.StatusNotFound {
+		response.Body.Close()
+		return nil, 0, ErrObjectNotFound
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		response.Body.Close()
+		return nil, 0, errors.New("Image storage rejected the request")
+	}
+	return response.Body, response.ContentLength, nil
 }

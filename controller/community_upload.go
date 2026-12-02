@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/gif"
 	"image/jpeg"
@@ -15,14 +16,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/helpcenter"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -80,16 +84,13 @@ func CommunityGIFBudget(data []byte) bool {
 	return false
 }
 
-func sanitizeCommunityUpload(data []byte, extension string, visual bool) ([]byte, string, string, error) {
+func sanitizeCommunityUpload(data []byte, extension string, visual bool, maxBytes int64) ([]byte, string, string, error) {
 	invalid := errors.New("Unsupported or invalid file")
-	if len(data) == 0 || len(data) > 10<<20 {
+	if len(data) == 0 || int64(len(data)) > maxBytes {
 		return nil, "", "", invalid
 	}
 	if !visual {
 		return data, "application/octet-stream", extension, nil
-	}
-	if len(data) > 5<<20 {
-		return nil, "", "", invalid
 	}
 	formats := map[string]string{".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".gif": "gif"}
 	expected := formats[extension]
@@ -119,7 +120,7 @@ func sanitizeCommunityUpload(data []byte, extension string, visual bool) ([]byte
 			err = png.Encode(&clean, decoded)
 		}
 	}
-	if err != nil || clean.Len() > 5<<20 {
+	if err != nil || int64(clean.Len()) > maxBytes {
 		return nil, "", "", invalid
 	}
 	return clean.Bytes(), "image/" + format, "." + format, nil
@@ -140,7 +141,19 @@ func UploadCommunityAttachment(c *gin.Context) {
 		communityError(c, 503, "Chat files require a separate storage domain")
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, (maxCommunityImageAttachments*(5<<20))+(256<<10))
+	config, err := model.GetCommunityConfig()
+	if err != nil {
+		communityError(c, 500, "Could not load community settings")
+		return
+	}
+	if !config.Enabled {
+		communityError(c, 403, "Community chat is disabled")
+		return
+	}
+	maxImageBytes := config.MaxImageSizeBytes()
+	maxFileBytes := config.MaxFileSizeBytes()
+	maxBodyBytes := max(int64(maxCommunityImageAttachments)*maxImageBytes, maxFileBytes) + (256 << 10)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
 	if c.Request.ParseMultipartForm(1<<20) != nil {
 		communityError(c, 400, "Attachment exceeds the size limit")
 		return
@@ -196,10 +209,11 @@ func UploadCommunityAttachment(c *gin.Context) {
 		disposition string
 	}
 	prepared := make([]preparedUpload, 0, len(files))
-	readLimit := int64(5<<20) + 1
+	maxItemBytes := maxImageBytes
 	if kind == "file" {
-		readLimit = int64(10<<20) + 1
+		maxItemBytes = maxFileBytes
 	}
+	readLimit := maxItemBytes + 1
 	for _, header := range files {
 		name := filepath.Base(header.Filename)
 		if !utf8.ValidString(name) || len(name) > 180 || strings.ContainsAny(name, "\x00\r\n\\:") {
@@ -217,11 +231,15 @@ func UploadCommunityAttachment(c *gin.Context) {
 			communityError(c, 400, "Could not read file")
 			return
 		}
-		if kind == "file" && len(data) > 10<<20 {
-			communityError(c, 400, "File exceeds 10 MiB")
+		if int64(len(data)) > maxItemBytes {
+			if kind == "file" {
+				communityError(c, 400, fmt.Sprintf("File exceeds %d MiB", config.MaxFileSizeMB))
+			} else {
+				communityError(c, 400, fmt.Sprintf("Image exceeds %d MiB", config.MaxImageSizeMB))
+			}
 			return
 		}
-		data, contentType, ext, err := sanitizeCommunityUpload(data, strings.ToLower(filepath.Ext(header.Filename)), kind != "file")
+		data, contentType, ext, err := sanitizeCommunityUpload(data, strings.ToLower(filepath.Ext(header.Filename)), kind != "file", maxItemBytes)
 		if err != nil {
 			communityError(c, 400, err.Error())
 			return
@@ -260,7 +278,7 @@ func UploadCommunityAttachment(c *gin.Context) {
 		communityError(c, 401, "A dashboard login session is required")
 		return
 	}
-	config, err := model.GetCommunityConfig()
+	config, err = model.GetCommunityConfig()
 	if err != nil || !config.Enabled {
 		communityError(c, 403, "Community chat is disabled")
 		return
@@ -299,4 +317,73 @@ func UploadCommunityAttachment(c *gin.Context) {
 	notifyCommunityBot(message)
 	message.RedactDeletedContent()
 	c.JSON(200, gin.H{"success": true, "data": message})
+}
+
+const maxCommunityPreviewBytes = int64(model.MaxCommunityMaxFileSizeMB) << 20
+
+// PreviewCommunityAttachment streams a stored chat file attachment to authenticated
+// community members as opaque bytes so the frontend can safely render video, audio,
+// PDF, code, Markdown, SVG, or sandboxed HTML previews without CORS or same-origin XSS.
+func PreviewCommunityAttachment(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		communityError(c, 400, "Invalid message")
+		return
+	}
+	var message model.CommunityMessage
+	if err := model.DB.First(&message, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			communityError(c, 404, "Attachment not found")
+			return
+		}
+		communityError(c, 500, "Could not load attachment")
+		return
+	}
+	if message.Kind != "file" || message.URL == "" {
+		communityError(c, 404, "Attachment not found")
+		return
+	}
+	if c.GetInt("role") < common.RoleAdminUser {
+		config, err := model.GetCommunityConfig()
+		if err != nil {
+			communityError(c, 500, "Could not load community settings")
+			return
+		}
+		start, end := config.HistoryBounds(time.Now())
+		if message.Deleted || message.ID <= config.ClearedThroughID || message.CreatedAt < start.Unix() || message.CreatedAt >= end.Unix() {
+			communityError(c, 404, "Attachment not found")
+			return
+		}
+	}
+	store, err := helpcenter.ImageStoreFromEnv()
+	if err != nil {
+		communityError(c, 503, "Help center image storage is not configured")
+		return
+	}
+	key, ok := store.ExtractCommunityKey(message.URL)
+	if !ok {
+		communityError(c, 404, "Attachment not found")
+		return
+	}
+	body, contentLength, err := store.OpenObject(c.Request.Context(), key)
+	if err != nil {
+		if errors.Is(err, helpcenter.ErrObjectNotFound) {
+			communityError(c, 404, "Attachment not found")
+			return
+		}
+		communityError(c, 502, "File storage is unavailable")
+		return
+	}
+	defer body.Close()
+
+	c.Header("Content-Type", "application/octet-stream")
+	c.Header("Content-Disposition", "attachment")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("Cache-Control", "private, max-age=300")
+	if contentLength > 0 && contentLength <= maxCommunityPreviewBytes {
+		c.Header("Content-Length", strconv.FormatInt(contentLength, 10))
+	}
+	c.Status(http.StatusOK)
+	_, _ = io.Copy(c.Writer, io.LimitReader(body, maxCommunityPreviewBytes))
 }

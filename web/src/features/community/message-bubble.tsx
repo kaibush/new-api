@@ -9,11 +9,15 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { ChatAttachment, ChatMessage } from './api'
 import { EventCard } from './event-card'
+import { FileAttachmentCard } from './file-attachment-card'
+import {
+  FilePreviewDialog,
+  type PreviewableCommunityFile,
+} from './file-preview-dialog'
 import { ImagePreviewDialog } from './image-preview-dialog'
 import { MessageText } from './message-text'
 import type { RedPacket } from './red-packet-api'
@@ -33,7 +37,10 @@ export function ChatMessageBubble(props: {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const message = props.message
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const [previewFile, setPreviewFile] =
+    useState<PreviewableCommunityFile | null>(null)
   const triggerRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const fileTriggerRef = useRef<HTMLButtonElement | null>(null)
   const lastPreviewIndex = useRef<number | null>(null)
   let messageImages: ChatAttachment[] = []
   if (message.kind === 'image' || message.kind === 'sticker') {
@@ -251,14 +258,28 @@ export function ChatMessageBubble(props: {
                 />
               )}
               {message.url && message.kind === 'file' && (
-                <a
-                  className='text-primary block break-all underline'
-                  href={message.url}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                >
-                  {message.filename} ({formatNumber(message.size, locale)} B)
-                </a>
+                <>
+                  <FileAttachmentCard
+                    filename={message.filename}
+                    url={message.url}
+                    size={message.size}
+                    locale={locale}
+                    triggerRef={fileTriggerRef}
+                    onPreview={() =>
+                      setPreviewFile({
+                        messageId: message.id > 0 ? message.id : undefined,
+                        url: message.url,
+                        filename: message.filename,
+                        size: message.size,
+                      })
+                    }
+                  />
+                  <FilePreviewDialog
+                    file={previewFile}
+                    onClose={() => setPreviewFile(null)}
+                    finalFocus={() => fileTriggerRef.current ?? true}
+                  />
+                </>
               )}
             </>
           )}

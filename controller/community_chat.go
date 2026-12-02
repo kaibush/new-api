@@ -71,7 +71,17 @@ func GetCommunityStatus(c *gin.Context) {
 		communityError(c, 500, "Could not load frontend release")
 		return
 	}
-	c.JSON(200, gin.H{"success": true, "data": gin.H{"frontend_release": release, "enabled": config.Enabled, "name": config.Name, "bot_enabled": config.BotEnabled, "bot_name": config.BotName, "history_days": config.HistoryDays, "red_packet_retention_minutes": config.RedPacketRetentionMinutes}})
+	c.JSON(200, gin.H{"success": true, "data": gin.H{
+		"frontend_release":             release,
+		"enabled":                      config.Enabled,
+		"name":                         config.Name,
+		"bot_enabled":                  config.BotEnabled,
+		"bot_name":                     config.BotName,
+		"history_days":                 config.HistoryDays,
+		"red_packet_retention_minutes": config.RedPacketRetentionMinutes,
+		"max_image_size_mb":            config.MaxImageSizeMB,
+		"max_file_size_mb":             config.MaxFileSizeMB,
+	}})
 }
 
 func GetCommunitySettings(c *gin.Context) {
@@ -108,9 +118,11 @@ func UpdateCommunitySettings(c *gin.Context) {
 	markAuditLogged(c)
 	var req struct {
 		model.CommunityConfig
-		Secret      string `json:"app_secret"`
-		Token       string `json:"callback_token"`
-		HistoryDays *int   `json:"history_days"`
+		Secret         string `json:"app_secret"`
+		Token          string `json:"callback_token"`
+		HistoryDays    *int   `json:"history_days"`
+		MaxImageSizeMB *int   `json:"max_image_size_mb"`
+		MaxFileSizeMB  *int   `json:"max_file_size_mb"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 20<<10)
 	if common.DecodeJson(c.Request.Body, &req) != nil {
@@ -124,6 +136,14 @@ func UpdateCommunitySettings(c *gin.Context) {
 	}
 	if req.HistoryDays != nil && (*req.HistoryDays < 1 || *req.HistoryDays > 365) {
 		communityError(c, 400, "Chat history must be between 1 and 365 days")
+		return
+	}
+	if req.MaxImageSizeMB != nil && (*req.MaxImageSizeMB < model.MinCommunityMaxImageSizeMB || *req.MaxImageSizeMB > model.MaxCommunityMaxImageSizeMB) {
+		communityError(c, 400, fmt.Sprintf("Image size limit must be between %d and %d MiB", model.MinCommunityMaxImageSizeMB, model.MaxCommunityMaxImageSizeMB))
+		return
+	}
+	if req.MaxFileSizeMB != nil && (*req.MaxFileSizeMB < model.MinCommunityMaxFileSizeMB || *req.MaxFileSizeMB > model.MaxCommunityMaxFileSizeMB) {
+		communityError(c, 400, fmt.Sprintf("File size limit must be between %d and %d MiB", model.MinCommunityMaxFileSizeMB, model.MaxCommunityMaxFileSizeMB))
 		return
 	}
 	config.Name = strings.TrimSpace(config.Name)
@@ -152,11 +172,19 @@ func UpdateCommunitySettings(c *gin.Context) {
 	config.AppSecret = old.AppSecret
 	config.CallbackToken = old.CallbackToken
 	config.HistoryDays = old.HistoryDays
+	config.MaxImageSizeMB = old.MaxImageSizeMB
+	config.MaxFileSizeMB = old.MaxFileSizeMB
 	if config.RedPacketRetentionMinutes == nil {
 		config.RedPacketRetentionMinutes = old.RedPacketRetentionMinutes
 	}
 	if req.HistoryDays != nil {
 		config.HistoryDays = *req.HistoryDays
+	}
+	if req.MaxImageSizeMB != nil {
+		config.MaxImageSizeMB = *req.MaxImageSizeMB
+	}
+	if req.MaxFileSizeMB != nil {
+		config.MaxFileSizeMB = *req.MaxFileSizeMB
 	}
 	if req.Secret != "" {
 		config.AppSecret = req.Secret

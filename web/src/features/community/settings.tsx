@@ -46,6 +46,8 @@ const schema = z.object({
   enabled: z.boolean(),
   history_days: z.number().int().min(1).max(365),
   red_packet_retention_minutes: z.number().int().min(0).max(1440),
+  max_image_size_mb: z.number().int().min(1).max(50),
+  max_file_size_mb: z.number().int().min(1).max(200),
   bot_enabled: z.boolean(),
   bot_reply: z.string().trim().max(2000),
   bot_name: z
@@ -78,6 +80,8 @@ export function CommunitySettings() {
       enabled: false,
       history_days: 1,
       red_packet_retention_minutes: 10,
+      max_image_size_mb: 5,
+      max_file_size_mb: 10,
       bot_enabled: false,
       bot_name: '助手',
       bot_reply: '',
@@ -96,6 +100,8 @@ export function CommunitySettings() {
         history_days: settings.data.data.history_days || 1,
         red_packet_retention_minutes:
           settings.data.data.red_packet_retention_minutes ?? 10,
+        max_image_size_mb: settings.data.data.max_image_size_mb || 5,
+        max_file_size_mb: settings.data.data.max_file_size_mb || 10,
         bot_reply: settings.data.data.bot_reply || '',
         app_secret: '',
         callback_token: '',
@@ -270,6 +276,62 @@ export function CommunitySettings() {
                 )}
               </Field>
               <Field>
+                <FieldLabel htmlFor='community-max-image-size'>
+                  {t('Max image size (MiB)')}
+                </FieldLabel>
+                <Input
+                  id='community-max-image-size'
+                  type='number'
+                  min={1}
+                  max={50}
+                  step={1}
+                  {...form.register('max_image_size_mb', {
+                    valueAsNumber: true,
+                  })}
+                  aria-invalid={Boolean(
+                    form.formState.errors.max_image_size_mb
+                  )}
+                  aria-describedby='community-max-image-size-description'
+                />
+                <FieldDescription id='community-max-image-size-description'>
+                  {t(
+                    'Maximum size per uploaded image, sticker, or avatar in community chat.'
+                  )}
+                </FieldDescription>
+                {form.formState.errors.max_image_size_mb && (
+                  <FieldDescription role='alert'>
+                    {t('Enter a whole number from 1 to 50.')}
+                  </FieldDescription>
+                )}
+              </Field>
+              <Field>
+                <FieldLabel htmlFor='community-max-file-size'>
+                  {t('Max file size (MiB)')}
+                </FieldLabel>
+                <Input
+                  id='community-max-file-size'
+                  type='number'
+                  min={1}
+                  max={200}
+                  step={1}
+                  {...form.register('max_file_size_mb', {
+                    valueAsNumber: true,
+                  })}
+                  aria-invalid={Boolean(form.formState.errors.max_file_size_mb)}
+                  aria-describedby='community-max-file-size-description'
+                />
+                <FieldDescription id='community-max-file-size-description'>
+                  {t(
+                    'Maximum size per uploaded file attachment (videos, HTML, PDF, archives, etc.) in community chat.'
+                  )}
+                </FieldDescription>
+                {form.formState.errors.max_file_size_mb && (
+                  <FieldDescription role='alert'>
+                    {t('Enter a whole number from 1 to 200.')}
+                  </FieldDescription>
+                )}
+              </Field>
+              <Field>
                 <FieldLabel htmlFor='community-bot'>
                   {t('Enable bot replies')}
                 </FieldLabel>
@@ -409,9 +471,7 @@ export function CommunitySettings() {
                 {'{{sender.DATA}}\n{{content.DATA}}\n{{time.DATA}}'}
               </pre>
               <p className='text-muted-foreground text-sm'>
-                {t(
-                  'Images and stickers: 5 MiB. Files: 10 MiB. Attachment links can be shared outside this chat.'
-                )}
+                {t('Attachment links can be shared outside this chat.')}
               </p>
               <p className='text-muted-foreground text-sm'>
                 {t(

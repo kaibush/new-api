@@ -43,6 +43,11 @@ import {
   type ChatStatus,
 } from './api'
 import { EmojiPicker } from './emoji-picker'
+import {
+  FilePreviewDialog,
+  type PreviewableCommunityFile,
+} from './file-preview-dialog'
+import { classifyCommunityFile } from './file-preview-utils'
 import { ImagePreviewDialog } from './image-preview-dialog'
 import { MessageText } from './message-text'
 
@@ -82,6 +87,8 @@ export function ChatComposer(props: {
   const [pending, setPending] = useState<PendingAttachment[]>([])
   const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({})
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const [previewFile, setPreviewFile] =
+    useState<PreviewableCommunityFile | null>(null)
   const [mentions, setMentions] = useState<Record<string, ChatMember>>({})
   const [mentionOpen, setMentionOpen] = useState(false)
   const retry = useRef<{
@@ -102,6 +109,10 @@ export function ChatComposer(props: {
 
   const pendingImages = pending.filter((item) => item.kind === 'image')
   const pendingFile = pending.find((item) => item.kind === 'file') ?? null
+  const maxImageSizeMB = props.status.max_image_size_mb || 5
+  const maxFileSizeMB = props.status.max_file_size_mb || 10
+  const maxImageSizeBytes = maxImageSizeMB * 1024 * 1024
+  const maxFileSizeBytes = maxFileSizeMB * 1024 * 1024
 
   useEffect(() => {
     const cache = urlCache.current
@@ -224,7 +235,7 @@ export function ChatComposer(props: {
         return
       }
       const file = files[0]
-      if (file.size > 10 * 1024 * 1024) {
+      if (file.size > maxFileSizeBytes) {
         toast.error(t('Attachment exceeds the size limit'))
         return
       }
@@ -249,7 +260,7 @@ export function ChatComposer(props: {
     let unsupported = false
     let limitReached = false
     for (const file of files) {
-      if (file.size > 5 * 1024 * 1024) {
+      if (file.size > maxImageSizeBytes) {
         oversized = true
         continue
       }
@@ -418,6 +429,24 @@ export function ChatComposer(props: {
           <span className='min-w-0 flex-1 truncate text-sm'>
             {pendingFile.file.name}
           </span>
+          {classifyCommunityFile(pendingFile.file.name).previewable && (
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              disabled={send.isPending}
+              onClick={() =>
+                setPreviewFile({
+                  url: '',
+                  filename: pendingFile.file.name,
+                  size: pendingFile.file.size,
+                  localFile: pendingFile.file,
+                })
+              }
+            >
+              {t('Preview')}
+            </Button>
+          )}
           <Button
             type='button'
             variant='ghost'
@@ -613,8 +642,12 @@ export function ChatComposer(props: {
       <div className='flex items-center justify-between gap-2'>
         <p className='text-muted-foreground text-xs'>
           {t(
-            'Paste or select up to {{max}} images (5 MiB each). Files: 10 MiB.',
-            { max: formatNumber(MAX_PENDING_IMAGES, locale) }
+            'Paste or select up to {{max}} images ({{imageMax}} MiB each). Files: {{fileMax}} MiB.',
+            {
+              max: formatNumber(MAX_PENDING_IMAGES, locale),
+              imageMax: formatNumber(maxImageSizeMB, locale),
+              fileMax: formatNumber(maxFileSizeMB, locale),
+            }
           )}
         </p>
         <Button
@@ -664,6 +697,10 @@ export function ChatComposer(props: {
           }
         />
       )}
+      <FilePreviewDialog
+        file={previewFile}
+        onClose={() => setPreviewFile(null)}
+      />
     </form>
   )
 }

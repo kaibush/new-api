@@ -18,6 +18,15 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const (
+	DefaultCommunityMaxImageSizeMB = 5
+	MinCommunityMaxImageSizeMB     = 1
+	MaxCommunityMaxImageSizeMB     = 50
+	DefaultCommunityMaxFileSizeMB  = 10
+	MinCommunityMaxFileSizeMB      = 1
+	MaxCommunityMaxFileSizeMB      = 200
+)
+
 // CommunityConfig is separate from generic options so credentials never appear in option exports.
 type CommunityConfig struct {
 	ClearedThroughID          int64  `json:"-"`
@@ -26,6 +35,8 @@ type CommunityConfig struct {
 	Enabled                   bool   `json:"enabled"`
 	HistoryDays               int    `json:"history_days"`
 	RedPacketRetentionMinutes *int   `json:"red_packet_retention_minutes"`
+	MaxImageSizeMB            int    `json:"max_image_size_mb"`
+	MaxFileSizeMB             int    `json:"max_file_size_mb"`
 	BotEnabled                bool   `json:"bot_enabled"`
 	BotName                   string `json:"bot_name" gorm:"type:varchar(32)"`
 	BotReply                  string `json:"bot_reply" gorm:"type:text"`
@@ -34,6 +45,22 @@ type CommunityConfig struct {
 	TemplateID                string `json:"template_id" gorm:"type:varchar(128)"`
 	Receiver                  string `json:"receiver" gorm:"type:varchar(128)"`
 	CallbackToken             string `json:"-" gorm:"type:text"`
+}
+
+func (config CommunityConfig) MaxImageSizeBytes() int64 {
+	sizeMB := config.MaxImageSizeMB
+	if sizeMB < MinCommunityMaxImageSizeMB || sizeMB > MaxCommunityMaxImageSizeMB {
+		sizeMB = DefaultCommunityMaxImageSizeMB
+	}
+	return int64(sizeMB) << 20
+}
+
+func (config CommunityConfig) MaxFileSizeBytes() int64 {
+	sizeMB := config.MaxFileSizeMB
+	if sizeMB < MinCommunityMaxFileSizeMB || sizeMB > MaxCommunityMaxFileSizeMB {
+		sizeMB = DefaultCommunityMaxFileSizeMB
+	}
+	return int64(sizeMB) << 20
 }
 
 type CommunityReply struct {
@@ -150,6 +177,12 @@ func GetCommunityConfig() (CommunityConfig, error) {
 	if config.RedPacketRetentionMinutes == nil {
 		config.RedPacketRetentionMinutes = new(10)
 	}
+	if config.MaxImageSizeMB == 0 {
+		config.MaxImageSizeMB = DefaultCommunityMaxImageSizeMB
+	}
+	if config.MaxFileSizeMB == 0 {
+		config.MaxFileSizeMB = DefaultCommunityMaxFileSizeMB
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return config, nil
 	}
@@ -190,6 +223,18 @@ func SaveCommunityConfig(config CommunityConfig) error {
 	}
 	if config.HistoryDays < 1 || config.HistoryDays > 365 {
 		return errors.New("Chat history must be between 1 and 365 days")
+	}
+	if config.MaxImageSizeMB == 0 {
+		config.MaxImageSizeMB = DefaultCommunityMaxImageSizeMB
+	}
+	if config.MaxImageSizeMB < MinCommunityMaxImageSizeMB || config.MaxImageSizeMB > MaxCommunityMaxImageSizeMB {
+		return fmt.Errorf("Image size limit must be between %d and %d MiB", MinCommunityMaxImageSizeMB, MaxCommunityMaxImageSizeMB)
+	}
+	if config.MaxFileSizeMB == 0 {
+		config.MaxFileSizeMB = DefaultCommunityMaxFileSizeMB
+	}
+	if config.MaxFileSizeMB < MinCommunityMaxFileSizeMB || config.MaxFileSizeMB > MaxCommunityMaxFileSizeMB {
+		return fmt.Errorf("File size limit must be between %d and %d MiB", MinCommunityMaxFileSizeMB, MaxCommunityMaxFileSizeMB)
 	}
 	aead, err := communitySecretAEAD()
 	if err != nil {

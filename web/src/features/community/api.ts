@@ -49,6 +49,8 @@ export type ChatStatus = {
   bot_name: string
   history_days: number
   red_packet_retention_minutes?: number
+  max_image_size_mb?: number
+  max_file_size_mb?: number
 }
 export type ChatSettings = ChatStatus & {
   bot_reply: string
@@ -184,4 +186,31 @@ export async function clearChatMessages() {
     data: { cleared_through_id: number; message_count: number }
   }>('/api/community/messages/clear', { confirm: true })
   return requireServerSuccess(res.data).data
+}
+
+export async function fetchCommunityFilePreview(
+  messageId: number,
+  options?: {
+    signal?: AbortSignal
+    onProgress?: (percent: number) => void
+  }
+): Promise<ArrayBuffer> {
+  const res = await api.get<ArrayBuffer>(
+    `/api/community/messages/${messageId}/preview`,
+    {
+      responseType: 'arraybuffer',
+      signal: options?.signal,
+      skipErrorHandler: true,
+      disableDuplicate: true,
+      onDownloadProgress: (event: { loaded: number; total?: number }) => {
+        if (!options?.onProgress || !event.total || event.total <= 0) return
+        const percent = Math.min(
+          100,
+          Math.max(0, Math.round((event.loaded / event.total) * 100))
+        )
+        options.onProgress(percent)
+      },
+    } as Record<string, unknown>
+  )
+  return res.data
 }

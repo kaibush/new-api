@@ -492,7 +492,7 @@ func TestCommunityChatHistoryAndAuthorization(t *testing.T) {
 func TestCommunityUploadSanitization(t *testing.T) {
 	var original bytes.Buffer
 	require.NoError(t, png.Encode(&original, image.NewRGBA(image.Rect(0, 0, 2, 2))))
-	data, mime, ext, err := sanitizeCommunityUpload(append(original.Bytes(), []byte("<script>bad</script>")...), ".png", true)
+	data, mime, ext, err := sanitizeCommunityUpload(append(original.Bytes(), []byte("<script>bad</script>")...), ".png", true, 5<<20)
 	require.NoError(t, err)
 	assert.Equal(t, "image/png", mime)
 	assert.Equal(t, ".png", ext)
@@ -501,13 +501,14 @@ func TestCommunityUploadSanitization(t *testing.T) {
 		name, ext string
 		data      []byte
 		visual    bool
+		maxBytes  int64
 	}{
-		{"mismatched extension", ".jpg", original.Bytes(), true},
-		{"active SVG", ".svg", []byte(`<svg onload="bad()"/>`), true},
-		{"oversized", ".txt", bytes.Repeat([]byte("x"), (10<<20)+1), false},
+		{"mismatched extension", ".jpg", original.Bytes(), true, 5 << 20},
+		{"active SVG", ".svg", []byte(`<svg onload="bad()"/>`), true, 5 << 20},
+		{"oversized", ".txt", bytes.Repeat([]byte("x"), (10<<20)+1), false, 10 << 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, _, err := sanitizeCommunityUpload(tc.data, tc.ext, tc.visual)
+			_, _, _, err := sanitizeCommunityUpload(tc.data, tc.ext, tc.visual, tc.maxBytes)
 			assert.Error(t, err)
 		})
 	}
@@ -522,20 +523,20 @@ func TestCommunityUploadSanitization(t *testing.T) {
 		{"executable renamed PDF", ".pdf", []byte("MZdata")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data, contentType, ext, err := sanitizeCommunityUpload(tc.data, tc.ext, false)
+			data, contentType, ext, err := sanitizeCommunityUpload(tc.data, tc.ext, false, 10<<20)
 			require.NoError(t, err)
 			assert.Equal(t, tc.data, data)
 			assert.Equal(t, "application/octet-stream", contentType)
 			assert.Equal(t, tc.ext, ext)
 		})
 	}
-	_, mime, _, err = sanitizeCommunityUpload([]byte("hello"), ".txt", false)
+	_, mime, _, err = sanitizeCommunityUpload([]byte("hello"), ".txt", false, 10<<20)
 	require.NoError(t, err)
 	assert.Equal(t, "application/octet-stream", mime)
 	frames := &gif.GIF{Image: []*image.Paletted{image.NewPaletted(image.Rect(0, 0, 2, 2), color.Palette{color.Black, color.White}), image.NewPaletted(image.Rect(0, 0, 2, 2), color.Palette{color.Black, color.White})}, Delay: []int{5, 5}}
 	var animated bytes.Buffer
 	require.NoError(t, gif.EncodeAll(&animated, frames))
-	data, _, _, err = sanitizeCommunityUpload(animated.Bytes(), ".gif", true)
+	data, _, _, err = sanitizeCommunityUpload(animated.Bytes(), ".gif", true, 5<<20)
 	require.NoError(t, err)
 	decoded, err := gif.DecodeAll(bytes.NewReader(data))
 	require.NoError(t, err)
@@ -2138,6 +2139,261 @@ func TestCommunityMultiImageAttachments(t *testing.T) {
 					}
 					require.NotNil(t, found)
 					assert.Equal(t, multiResp.Data.Attachments, found.Attachments)
+				})
+			}
+		})
+	}
+}
+
+func TestPreviewCommunityAttachment(t *testing.T) {
+	user, _ := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.CommunityConfig{}, &model.CommunityMessage{}, &model.CommunityProfile{}, &model.CommunityBotFeedback{}))
+	require.NoError(t, model.SaveCommunityConfig(model.CommunityConfig{Enabled: true, BotName: "helper"}))
+	adminUser := model.User{Username: "preview-admin", AffCode: "prevadm", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(&adminUser).Error)
+	memberSession, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "preview-test")
+	require.NoError(t, err)
+	adminSession, err := service.CreateLoginSession(adminUser.Id, "password", "127.0.0.1", "preview-test")
+	require.NoError(t, err)
+
+	objects := map[string][]byte{
+		"/chat-bucket/community/demo.mp4":  []byte("fake-mp4-bytes"),
+		"/chat-bucket/community/demo.html": []byte("<h1>Hello</h1><script>alert(1)</script>"),
+	}
+	var storageHits int
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		storageHits++
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Contains(t, r.Header.Get("Authorization"), "AWS4-HMAC-SHA256")
+		payload, ok := objects[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer storage.Close()
+
+	for name, value := range map[string]string{
+		"HELP_CENTER_IMAGE_S3_ENDPOINT":   storage.URL,
+		"HELP_CENTER_IMAGE_S3_BUCKET":     "chat-bucket",
+		"HELP_CENTER_IMAGE_S3_ACCESS_KEY": "fake-access",
+		"HELP_CENTER_IMAGE_S3_SECRET_KEY": "fake-secret",
+		"HELP_CENTER_IMAGE_PUBLIC_URL":    "https://cdn.example",
+	} {
+		t.Setenv(name, value)
+	}
+
+	videoMsg := model.CommunityMessage{Kind: "file", URL: "https://cdn.example/community/demo.mp4", Filename: "demo.mp4", Size: 14}
+	require.NoError(t, model.CreateCommunityMessage(user.Id, &videoMsg))
+	htmlMsg := model.CommunityMessage{Kind: "file", URL: "https://cdn.example/community/demo.html", Filename: "demo.html", Size: 39}
+	require.NoError(t, model.CreateCommunityMessage(user.Id, &htmlMsg))
+	foreignMsg := model.CommunityMessage{Kind: "file", URL: "https://evil.example/community/demo.mp4", Filename: "evil.mp4", Size: 10}
+	require.NoError(t, model.CreateCommunityMessage(user.Id, &foreignMsg))
+	imageMsg := model.CommunityMessage{Kind: "image", URL: "https://cdn.example/community/pic.png", Filename: "pic.png", Size: 10}
+	require.NoError(t, model.CreateCommunityMessage(user.Id, &imageMsg))
+
+	router := gin.New()
+	router.GET("/api/community/messages/:id/preview", middleware.UserAuth(), CommunityAccess, PreviewCommunityAttachment)
+
+	fetch := func(token, id string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/community/messages/"+id+"/preview", nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// Unauthenticated or invalid requests fail without touching object storage.
+	assert.Equal(t, http.StatusUnauthorized, fetch("", strconv.FormatInt(videoMsg.ID, 10)).Code)
+	assert.Equal(t, http.StatusBadRequest, fetch(memberSession.AccessToken, "bad").Code)
+	assert.Equal(t, http.StatusNotFound, fetch(memberSession.AccessToken, strconv.FormatInt(foreignMsg.ID, 10)).Code)
+	assert.Equal(t, http.StatusNotFound, fetch(memberSession.AccessToken, strconv.FormatInt(imageMsg.ID, 10)).Code)
+	assert.Zero(t, storageHits)
+
+	// Member preview returns raw bytes with strict download/sandbox headers (no same-origin HTML execution).
+	rr := fetch(memberSession.AccessToken, strconv.FormatInt(htmlMsg.ID, 10))
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Equal(t, "application/octet-stream", rr.Header().Get("Content-Type"))
+	assert.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "default-src 'none'; sandbox", rr.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, "attachment", rr.Header().Get("Content-Disposition"))
+	assert.Equal(t, "<h1>Hello</h1><script>alert(1)</script>", rr.Body.String())
+
+	// Deleted message is hidden from regular members but remains inspectable by admins.
+	require.NoError(t, model.DB.Model(&model.CommunityMessage{}).Where("id = ?", videoMsg.ID).Update("deleted", true).Error)
+	assert.Equal(t, http.StatusNotFound, fetch(memberSession.AccessToken, strconv.FormatInt(videoMsg.ID, 10)).Code)
+	adminRR := fetch(adminSession.AccessToken, strconv.FormatInt(videoMsg.ID, 10))
+	require.Equal(t, http.StatusOK, adminRR.Code)
+	assert.Equal(t, "fake-mp4-bytes", adminRR.Body.String())
+}
+
+type communityConfigBeforeUploadLimits struct {
+	ClearedThroughID          int64
+	ID                        int    `gorm:"primaryKey"`
+	Name                      string `gorm:"type:varchar(80)"`
+	Enabled                   bool
+	HistoryDays               int
+	RedPacketRetentionMinutes *int
+	BotEnabled                bool
+	BotName                   string `gorm:"type:varchar(32)"`
+	BotReply                  string `gorm:"type:text"`
+	AppID                     string `gorm:"type:varchar(128)"`
+	AppSecret                 string `gorm:"type:text"`
+	TemplateID                string `gorm:"type:varchar(128)"`
+	Receiver                  string `gorm:"type:varchar(128)"`
+	CallbackToken             string `gorm:"type:text"`
+}
+
+func TestCommunityUploadSizeLimits(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			if dialect != "sqlite" && os.Getenv("TEST_"+strings.ToUpper(dialect)+"_DSN") == "" {
+				t.Skip("database DSN not configured")
+			}
+			t.Setenv("TEST_SECURITY_DIALECT", dialect)
+			for _, upgrade := range []bool{false, true} {
+				t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
+					user, _ := setupSecurityEnrollmentTest(t)
+					if upgrade {
+						retention := 20
+						require.NoError(t, model.DB.Table("community_configs").AutoMigrate(&communityConfigBeforeUploadLimits{}))
+						require.NoError(t, model.DB.Table("community_configs").Create(&communityConfigBeforeUploadLimits{
+							ID:                        1,
+							Name:                      "Existing chat",
+							Enabled:                   true,
+							HistoryDays:               7,
+							RedPacketRetentionMinutes: &retention,
+							BotName:                   "helper",
+							BotReply:                  "Existing reply",
+						}).Error)
+					}
+					for range 2 {
+						require.NoError(t, model.DB.AutoMigrate(&model.CommunityConfig{}, &model.CommunityMessage{}, &model.CommunityProfile{}, &model.CommunityBotFeedback{}))
+					}
+
+					config, err := model.GetCommunityConfig()
+					require.NoError(t, err)
+					assert.Equal(t, model.DefaultCommunityMaxImageSizeMB, config.MaxImageSizeMB)
+					assert.Equal(t, model.DefaultCommunityMaxFileSizeMB, config.MaxFileSizeMB)
+					if upgrade {
+						assert.Equal(t, "Existing chat", config.Name)
+						assert.Equal(t, 7, config.HistoryDays)
+						require.NotNil(t, config.RedPacketRetentionMinutes)
+						assert.Equal(t, 20, *config.RedPacketRetentionMinutes)
+					}
+
+					storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						_, _ = io.Copy(io.Discard, r.Body)
+						w.WriteHeader(http.StatusOK)
+					}))
+					defer storage.Close()
+					for name, value := range map[string]string{
+						"HELP_CENTER_IMAGE_S3_ENDPOINT":   storage.URL,
+						"HELP_CENTER_IMAGE_S3_BUCKET":     "chat-bucket",
+						"HELP_CENTER_IMAGE_S3_ACCESS_KEY": "fake-access",
+						"HELP_CENTER_IMAGE_S3_SECRET_KEY": "fake-secret",
+						"HELP_CENTER_IMAGE_PUBLIC_URL":    "https://cdn.example",
+					} {
+						t.Setenv(name, value)
+					}
+
+					session, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "upload-limit-test")
+					require.NoError(t, err)
+
+					router := gin.New()
+					adminRoutes := router.Group("/admin")
+					adminRoutes.Use(func(c *gin.Context) {
+						c.Set("id", user.Id)
+						c.Set("role", common.RoleRootUser)
+						c.Next()
+					})
+					adminRoutes.PUT("/settings", UpdateCommunitySettings)
+					adminRoutes.GET("/status", GetCommunityStatus)
+					router.POST("/api/community/attachments", middleware.UserAuth(), CommunityAccess, UploadCommunityAttachment)
+
+					// Reject out-of-range limits.
+					for _, body := range []string{
+						`{"enabled":true,"bot_name":"helper","max_image_size_mb":0,"max_file_size_mb":10}`,
+						`{"enabled":true,"bot_name":"helper","max_image_size_mb":51,"max_file_size_mb":10}`,
+						`{"enabled":true,"bot_name":"helper","max_image_size_mb":5,"max_file_size_mb":0}`,
+						`{"enabled":true,"bot_name":"helper","max_image_size_mb":5,"max_file_size_mb":201}`,
+					} {
+						rr := httptest.NewRecorder()
+						router.ServeHTTP(rr, httptest.NewRequest(http.MethodPut, "/admin/settings", strings.NewReader(body)))
+						assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+					}
+
+					// Save custom limits (1 MiB image, 1 MiB file) and verify status exposes them.
+					rr := httptest.NewRecorder()
+					router.ServeHTTP(rr, httptest.NewRequest(http.MethodPut, "/admin/settings", strings.NewReader(`{"enabled":true,"bot_name":"helper","max_image_size_mb":1,"max_file_size_mb":1}`)))
+					require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+					statusRR := httptest.NewRecorder()
+					router.ServeHTTP(statusRR, httptest.NewRequest(http.MethodGet, "/admin/status", nil))
+					require.Equal(t, http.StatusOK, statusRR.Code, statusRR.Body.String())
+					var statusResp struct {
+						Data struct {
+							MaxImageSizeMB int `json:"max_image_size_mb"`
+							MaxFileSizeMB  int `json:"max_file_size_mb"`
+						} `json:"data"`
+					}
+					require.NoError(t, common.Unmarshal(statusRR.Body.Bytes(), &statusResp))
+					assert.Equal(t, 1, statusResp.Data.MaxImageSizeMB)
+					assert.Equal(t, 1, statusResp.Data.MaxFileSizeMB)
+
+					// Omitting size limits in a subsequent update preserves saved values.
+					rr = httptest.NewRecorder()
+					router.ServeHTTP(rr, httptest.NewRequest(http.MethodPut, "/admin/settings", strings.NewReader(`{"enabled":true,"bot_name":"helper"}`)))
+					require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+					config, err = model.GetCommunityConfig()
+					require.NoError(t, err)
+					assert.Equal(t, 1, config.MaxImageSizeMB)
+					assert.Equal(t, 1, config.MaxFileSizeMB)
+
+					uploadFile := func(payload []byte) *httptest.ResponseRecorder {
+						var body bytes.Buffer
+						writer := multipart.NewWriter(&body)
+						require.NoError(t, writer.WriteField("kind", "file"))
+						part, err := writer.CreateFormFile("file", "clip.mp4")
+						require.NoError(t, err)
+						_, err = part.Write(payload)
+						require.NoError(t, err)
+						require.NoError(t, writer.Close())
+						req := httptest.NewRequest(http.MethodPost, "/api/community/attachments", &body)
+						req.Host = "api.example"
+						req.Header.Set("Authorization", "Bearer "+session.AccessToken)
+						req.Header.Set("Content-Type", writer.FormDataContentType())
+						rec := httptest.NewRecorder()
+						router.ServeHTTP(rec, req)
+						return rec
+					}
+
+					// Under a 1 MiB file limit, a 1 MiB + 16 B upload is rejected.
+					overOneMiB := bytes.Repeat([]byte("a"), (1<<20)+16)
+					rr = uploadFile(overOneMiB)
+					assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+					assert.Contains(t, rr.Body.String(), "File exceeds 1 MiB")
+
+					// Raising the file limit to 2 MiB allows the same upload.
+					rr = httptest.NewRecorder()
+					router.ServeHTTP(rr, httptest.NewRequest(http.MethodPut, "/admin/settings", strings.NewReader(`{"enabled":true,"bot_name":"helper","max_image_size_mb":20,"max_file_size_mb":2}`)))
+					require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+					rr = uploadFile(overOneMiB)
+					require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+					// Re-running AutoMigrate preserves configured size limits.
+					for range 2 {
+						require.NoError(t, model.DB.AutoMigrate(&model.CommunityConfig{}))
+					}
+					config, err = model.GetCommunityConfig()
+					require.NoError(t, err)
+					assert.Equal(t, 20, config.MaxImageSizeMB)
+					assert.Equal(t, 2, config.MaxFileSizeMB)
 				})
 			}
 		})
