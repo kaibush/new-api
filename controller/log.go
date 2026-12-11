@@ -5,12 +5,17 @@ import (
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 
 	"github.com/gin-gonic/gin"
 )
 
 func GetAllLogs(c *gin.Context) {
+	target, ok := logTargetFilter(c)
+	if !ok {
+		return
+	}
 	pageInfo := common.GetPageQuery(c)
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
@@ -22,7 +27,7 @@ func GetAllLogs(c *gin.Context) {
 	group := c.Query("group")
 	requestId := c.Query("request_id")
 	upstreamRequestId := c.Query("upstream_request_id")
-	logs, total, err := model.GetAllLogs(logType, startTimestamp, endTimestamp, modelName, username, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), channel, group, requestId, upstreamRequestId)
+	logs, total, err := model.GetAllLogs(logType, startTimestamp, endTimestamp, modelName, username, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), channel, group, requestId, upstreamRequestId, target)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -100,7 +105,24 @@ func GetLogByKey(c *gin.Context) {
 	})
 }
 
+func logTargetFilter(c *gin.Context) (model.LogTargetFilter, bool) {
+	filter := model.LogTargetFilter{ExactModelName: c.Query("model_name_exact") == "true"}
+	if raw := c.Query("user_id"); raw != "" {
+		userID, err := strconv.Atoi(raw)
+		if err != nil || userID <= 0 {
+			common.ApiErrorI18n(c, i18n.MsgInvalidId)
+			return filter, false
+		}
+		filter.UserID = userID
+	}
+	return filter, true
+}
+
 func GetLogsStat(c *gin.Context) {
+	target, ok := logTargetFilter(c)
+	if !ok {
+		return
+	}
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
@@ -109,7 +131,7 @@ func GetLogsStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, c.Query("request_id"), c.Query("upstream_request_id"))
+	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, c.Query("request_id"), c.Query("upstream_request_id"), target)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -131,7 +153,7 @@ func GetLogsSelfStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, c.Query("request_id"), c.Query("upstream_request_id"))
+	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, c.Query("request_id"), c.Query("upstream_request_id"), model.LogTargetFilter{})
 	if err != nil {
 		common.ApiError(c, err)
 		return

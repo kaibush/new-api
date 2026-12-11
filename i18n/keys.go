@@ -1,6 +1,7 @@
 package i18n
 
 const MsgTaskPluginUnknownMetaField = "task_plugin.unknown_meta_field"
+const MsgUserPortraitInvalidRange = "user.portrait_invalid_range"
 
 // Message keys for i18n translations
 // Use these constants instead of hardcoded strings

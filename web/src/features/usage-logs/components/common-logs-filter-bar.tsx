@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQueryClient, useIsFetching, useQuery } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { Eye, EyeOff } from 'lucide-react'
+import { Eye, EyeOff, X } from 'lucide-react'
 import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -89,9 +89,11 @@ function buildSearchSourceKey(values: {
   endTime?: unknown
   channel?: unknown
   model?: unknown
+  exactModel?: unknown
   token?: unknown
   group?: unknown
   username?: unknown
+  userId?: unknown
   requestId?: unknown
   upstreamRequestId?: unknown
   type?: unknown
@@ -101,9 +103,11 @@ function buildSearchSourceKey(values: {
     values.endTime,
     values.channel,
     values.model,
+    values.exactModel,
     values.token,
     values.group,
     values.username,
+    values.userId,
     values.requestId,
     values.upstreamRequestId,
     Array.isArray(values.type) ? values.type.join(',') : values.type,
@@ -153,9 +157,11 @@ export function CommonLogsFilterBar<TData>(
       endTime: searchParams.endTime,
       channel: searchParams.channel,
       model: searchParams.model,
+      exactModel: isAdmin ? searchParams.exactModel : undefined,
       token: searchParams.token,
       group: searchParams.group,
       username: searchParams.username,
+      userId: isAdmin ? searchParams.userId : undefined,
       requestId: searchParams.requestId,
       upstreamRequestId: searchParams.upstreamRequestId,
       type: searchParams.type,
@@ -167,9 +173,11 @@ export function CommonLogsFilterBar<TData>(
       endTime: searchParams.endTime ? new Date(searchParams.endTime) : end,
       channel: searchParams.channel || undefined,
       model: searchParams.model || undefined,
+      exactModel: sourceValues.exactModel,
       token: searchParams.token || undefined,
       group: searchParams.group || undefined,
       username: searchParams.username || undefined,
+      userId: sourceValues.userId,
       requestId: searchParams.requestId || undefined,
       upstreamRequestId: searchParams.upstreamRequestId || undefined,
     }
@@ -179,13 +187,16 @@ export function CommonLogsFilterBar<TData>(
       logType: getLogTypeValue(searchParams.type),
     }
   }, [
+    isAdmin,
     searchParams.startTime,
     searchParams.endTime,
     searchParams.channel,
     searchParams.model,
+    searchParams.exactModel,
     searchParams.token,
     searchParams.group,
     searchParams.username,
+    searchParams.userId,
     searchParams.requestId,
     searchParams.upstreamRequestId,
     searchParams.type,
@@ -203,7 +214,11 @@ export function CommonLogsFilterBar<TData>(
           current.sourceKey === searchState.sourceKey ? current : searchState
         return {
           sourceKey: searchState.sourceKey,
-          filters: { ...base.filters, [field]: value },
+          filters: {
+            ...base.filters,
+            [field]: value,
+            ...(field === 'model' && { exactModel: undefined }),
+          },
           logType: base.logType,
         }
       })
@@ -271,7 +286,11 @@ export function CommonLogsFilterBar<TData>(
 
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
   const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
+    !!filters.model ||
+    !!filters.group ||
+    !!filters.userId ||
+    hasTypeFilter ||
+    hasExpandedFilters
 
   const expandedFilterCount = [
     filters.token,
@@ -334,6 +353,18 @@ export function CommonLogsFilterBar<TData>(
       />
     </LogsFilterField>
   )
+  const userIdFilter =
+    isAdmin && filters.userId ? (
+      <Button
+        variant='secondary'
+        size='sm'
+        aria-label={t('Clear user ID filter')}
+        onClick={() => handleApply({ ...filters, userId: undefined })}
+      >
+        {t('User ID')} #{filters.userId}
+        <X aria-hidden='true' />
+      </Button>
+    ) : null
   const modelFilter = (
     <LogsFilterField>
       <LogsFilterInput
@@ -494,13 +525,19 @@ export function CommonLogsFilterBar<TData>(
       primaryFilters={
         <>
           {dateRangeFilter}
+          {userIdFilter}
           {modelFilter}
           {groupFilter}
           {typeFilter}
         </>
       }
       advancedFilters={advancedFilters}
-      mobilePinnedFilters={dateRangeFilter}
+      mobilePinnedFilters={
+        <>
+          {dateRangeFilter}
+          {userIdFilter}
+        </>
+      }
       mobileFilters={
         <>
           {modelFilter}

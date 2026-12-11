@@ -819,6 +819,10 @@ export const STATIC_I18N_KEYS = [
   'Updated channel status (ID: {{id}})',
   'Batch updated channel status ({{count}}/{{total}} changed)',
 
+  // User portrait permissions
+  'View user portraits',
+  'View account balances, model usage and billing analytics for other users.',
+
   // Misc
   'Cancel',
   'Status',

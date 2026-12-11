@@ -335,20 +335,40 @@ type RecordConsumeLogParams struct {
 	IsStream         bool      `json:"is_stream"`
 	Group            string    `json:"group"`
 	Other            *LogOther `json:"other"`
+	DashboardOnly    bool      `json:"-"`
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
 	// Request plugin report hooks read what the request settled, whether or
 	// not consume logs are kept.
 	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
-	if !common.LogConsumeEnabled {
+	username := c.GetString("username")
+	createdAt := common.GetTimestamp()
+	consumeEnabled := common.LogConsumeEnabled
+	dashboardEnabled := common.DataExportEnabled && consumeEnabled
+	if !params.DashboardOnly || dashboardEnabled {
+		LogQuotaData(QuotaDataLogParams{
+			UserID:           userId,
+			Username:         username,
+			ModelName:        params.ModelName,
+			Quota:            params.Quota,
+			CreatedAt:        createdAt,
+			PromptTokens:     params.PromptTokens,
+			CompletionTokens: params.CompletionTokens,
+			UseGroup:         params.Group,
+			TokenID:          params.TokenId,
+			ChannelID:        params.ChannelId,
+			NodeName:         common.NodeName,
+			PortraitOnly:     !dashboardEnabled,
+			DashboardOnly:    params.DashboardOnly,
+		})
+	}
+	if !consumeEnabled {
 		return
 	}
 	logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
-	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
-	createdAt := common.GetTimestamp()
 	otherStr := params.Other.JSONString()
 	// 判断是否需要记录 IP
 	needRecordIp := false
@@ -387,20 +407,6 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	if err != nil {
 		logger.LogError(c, "failed to record log: "+err.Error())
 	}
-	if common.DataExportEnabled {
-		LogQuotaData(QuotaDataLogParams{
-			UserID:    userId,
-			Username:  username,
-			ModelName: params.ModelName,
-			Quota:     params.Quota,
-			CreatedAt: createdAt,
-			TokenUsed: params.PromptTokens + params.CompletionTokens,
-			UseGroup:  params.Group,
-			TokenID:   params.TokenId,
-			ChannelID: params.ChannelId,
-			NodeName:  common.NodeName,
-		})
-	}
 }
 
 type RecordTaskBillingLogParams struct {
@@ -417,17 +423,55 @@ type RecordTaskBillingLogParams struct {
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
-	if params.LogType == LogTypeConsume && !common.LogConsumeEnabled {
+	createdAt := common.GetTimestamp()
+	consumeEnabled := common.LogConsumeEnabled
+	dashboardEnabled := common.DataExportEnabled && consumeEnabled
+	username := ""
+	if params.LogType != LogTypeConsume || consumeEnabled {
+		username, _ = GetUsernameById(params.UserId, false)
+	}
+	if params.LogType == LogTypeConsume || params.LogType == LogTypeRefund {
+		nodeName := params.NodeName
+		if nodeName == "" {
+			nodeName = common.NodeName
+		}
+		usage := QuotaDataLogParams{
+			UserID:       params.UserId,
+			Username:     username,
+			ModelName:    params.ModelName,
+			CreatedAt:    createdAt,
+			UseGroup:     params.Group,
+			TokenID:      params.TokenId,
+			ChannelID:    params.ChannelId,
+			NodeName:     nodeName,
+			Adjustment:   true,
+			PortraitOnly: true,
+		}
+		if params.LogType == LogTypeRefund {
+			usage.RefundQuota = max(params.Quota, 0)
+		} else {
+			usage.Quota = params.Quota
+			if dashboardEnabled {
+				// The dashboard counts charge records, while the portrait counts
+				// each task at submission time.
+				dashboardUsage := usage
+				dashboardUsage.Adjustment = false
+				dashboardUsage.PortraitOnly = false
+				dashboardUsage.DashboardOnly = true
+				LogQuotaData(dashboardUsage)
+			}
+		}
+		LogQuotaData(usage)
+	}
+	if params.LogType == LogTypeConsume && !consumeEnabled {
 		return
 	}
-	username, _ := GetUsernameById(params.UserId, false)
 	tokenName := ""
 	if params.TokenId > 0 {
 		if token, err := GetTokenById(params.TokenId); err == nil {
 			tokenName = token.Name
 		}
 	}
-	createdAt := common.GetTimestamp()
 	log := &Log{
 		UserId:    params.UserId,
 		Username:  username,
@@ -446,26 +490,27 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	if err != nil {
 		common.SysLog("failed to record task billing log: " + err.Error())
 	}
-	if params.LogType == LogTypeConsume && common.DataExportEnabled {
-		nodeName := params.NodeName
-		if nodeName == "" {
-			nodeName = common.NodeName
-		}
-		LogQuotaData(QuotaDataLogParams{
-			UserID:    params.UserId,
-			Username:  username,
-			ModelName: params.ModelName,
-			Quota:     params.Quota,
-			CreatedAt: createdAt,
-			UseGroup:  params.Group,
-			TokenID:   params.TokenId,
-			ChannelID: params.ChannelId,
-			NodeName:  nodeName,
-		})
-	}
 }
 
-func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
+type LogTargetFilter struct {
+	UserID         int
+	ExactModelName bool
+}
+
+func (filter LogTargetFilter) apply(tx *gorm.DB, modelName string) (*gorm.DB, error) {
+	if filter.UserID > 0 {
+		tx = tx.Where("logs.user_id = ?", filter.UserID)
+	}
+	if filter.ExactModelName && modelName != "" {
+		if common.UsingLogDatabase(common.DatabaseTypeMySQL) {
+			return tx.Where("logs.model_name = ? AND CAST(logs.model_name AS BINARY) = CAST(? AS BINARY)", modelName, modelName), nil
+		}
+		return tx.Where("logs.model_name = ?", modelName), nil
+	}
+	return applyExplicitLogTextFilter(tx, "logs.model_name", modelName)
+}
+
+func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string, target LogTargetFilter) (logs []*Log, total int64, err error) {
 	var tx *gorm.DB
 	if logType == LogTypeUnknown {
 		tx = LOG_DB
@@ -473,7 +518,7 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 		tx = LOG_DB.Where("logs.type = ?", logType)
 	}
 
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
+	if tx, err = target.apply(tx, modelName); err != nil {
 		return nil, 0, err
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
@@ -618,7 +663,7 @@ type Stat struct {
 	TotalTokens      int64 `json:"total_tokens"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, requestId string, upstreamRequestId string) (stat Stat, err error) {
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, requestId string, upstreamRequestId string, target LogTargetFilter) (stat Stat, err error) {
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota, COALESCE(sum(prompt_tokens), 0) prompt_tokens, COALESCE(sum(completion_tokens), 0) completion_tokens")
 
 	// 为rpm和tpm创建单独的查询
@@ -640,10 +685,10 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if endTimestamp != 0 {
 		tx = tx.Where("created_at <= ?", endTimestamp)
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "model_name", modelName); err != nil {
+	if tx, err = target.apply(tx, modelName); err != nil {
 		return stat, err
 	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
+	if rpmTpmQuery, err = target.apply(rpmTpmQuery, modelName); err != nil {
 		return stat, err
 	}
 	if channel != 0 {

@@ -104,7 +104,7 @@ func TestLogStatsDatabaseMatrix(t *testing.T) {
 				{"non consumption filter", LogTypeRefund, "gpt-test", "", "", 0, 0, 0},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					stat, err := SumUsedQuota(tc.logType, now-3600, now-3500, tc.model, "alice", "key-a", 7, "default", tc.request, tc.upstream)
+					stat, err := SumUsedQuota(tc.logType, now-3600, now-3500, tc.model, "alice", "key-a", 7, "default", tc.request, tc.upstream, LogTargetFilter{})
 					require.NoError(t, err)
 					assert.Equal(t, tc.wantQuota, stat.Quota)
 					assert.Equal(t, tc.wantPrompt, stat.PromptTokens)

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test, vi } from 'vitest'
 
+import { portraitLogSearch } from '@/features/user-portrait/lib/drilldown'
 import { api } from '@/lib/api'
 
 import {
@@ -30,6 +31,39 @@ import {
   getUserMidjourneyLogs,
   getUserTaskLogs,
 } from '../api'
+import { buildApiParams } from '../lib/utils'
+
+test('keeps portrait log drilldown exact and forwards user IDs only in the admin view', () => {
+  const searchParams = portraitLogSearch(
+    29,
+    { start_timestamp: 100, end_timestamp: 200 },
+    'internal%model'
+  )
+  const common = {
+    page: 1,
+    pageSize: 20,
+    searchParams,
+    columnFilters: [{ id: 'model_name', value: 'internal%model' }],
+  }
+  expect(buildApiParams({ ...common, isAdmin: true })).toMatchObject({
+    user_id: 29,
+    model_name: 'internal%model',
+    model_name_exact: true,
+    start_timestamp: 100,
+    end_timestamp: 199,
+  })
+  const self = buildApiParams({ ...common, isAdmin: false })
+  expect(self).not.toHaveProperty('user_id')
+  expect(self).not.toHaveProperty('model_name_exact')
+
+  const manualModel = buildApiParams({
+    ...common,
+    isAdmin: true,
+    columnFilters: [{ id: 'model_name', value: '%internal%' }],
+  })
+  expect(manualModel.model_name).toBe('%internal%')
+  expect(manualModel).not.toHaveProperty('model_name_exact')
+})
 
 describe('usage logs API endpoint paths', () => {
   test.each([

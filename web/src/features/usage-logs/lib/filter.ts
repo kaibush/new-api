@@ -51,9 +51,12 @@ export function buildSearchParams(
       return {
         ...baseParams,
         ...(commonFilters.model && { model: commonFilters.model }),
+        ...(commonFilters.model &&
+          commonFilters.exactModel && { exactModel: true }),
         ...(commonFilters.token && { token: commonFilters.token }),
         ...(commonFilters.group && { group: commonFilters.group }),
         ...(commonFilters.username && { username: commonFilters.username }),
+        ...(commonFilters.userId && { userId: commonFilters.userId }),
         ...(commonFilters.requestId && { requestId: commonFilters.requestId }),
         ...(commonFilters.upstreamRequestId && {
           upstreamRequestId: commonFilters.upstreamRequestId,

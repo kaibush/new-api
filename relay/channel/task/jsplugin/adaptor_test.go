@@ -1053,7 +1053,7 @@ export const meta = {
 export function buildSubmitRequest(ctx) { return {url: ctx.baseUrl + "/submit"}; }
 export function parseSubmitResponse() { return {taskId: "task"}; }
 export function buildQueryRequest() { return {url: "https://example.com"}; }
-export function parseTaskResult() { return {status: "SUCCESS"}; }
+export function parseTaskResult() { return {status: "SUCCESS", completionTokens: 4, totalTokens: 4}; }
 export function extractUsage() { return {units: 3.5}; }
 export function extractUsageOnComplete() { return {units: 3.5}; }
 `
@@ -1079,6 +1079,8 @@ export function extractUsageOnComplete() { return {units: 3.5}; }
 		result, err := adaptor.ParseTaskResult(&model.Task{}, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}, body)
 		require.NoError(t, err)
 		assert.Equal(t, 3.5, result.UsageFacts["units"])
+		assert.Equal(t, 4, result.TotalTokens)
+		assert.Zero(t, result.TokenUsage)
 	})
 
 	t.Run("completion token facts are saturated instead of duration-capped", func(t *testing.T) {
@@ -2195,6 +2197,7 @@ func TestTaskAdaptorChainsDoubaoThroughNewAPIUpstream(t *testing.T) {
 	assert.Equal(t, "SUCCESS", result.Status)
 	assert.Equal(t, "https://cdn.example/v.mp4", result.Url)
 	assert.Equal(t, 1200, result.TotalTokens)
+	assert.Equal(t, relaycommon.TaskTokenUsage{CompletionTokens: 1200, TotalTokens: 1200}, result.TokenUsage)
 	assert.Equal(t, []string{
 		"POST /doubao/api/v3/contents/generations/tasks",
 		"GET /doubao/api/v3/contents/generations/tasks/task_up_public",

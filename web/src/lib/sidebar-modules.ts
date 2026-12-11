@@ -65,6 +65,7 @@ export type SidebarRuntimeContext = {
   ticketsEnabled: boolean
   ticketsName?: string
   exemptionVisible: boolean
+  userPortraitVisible?: boolean
   /** Preview-only toggle: render feature-gated items even when currently off */
   showAllDynamicItems?: boolean
 }
@@ -521,13 +522,20 @@ function buildNavItem(
     }
   }
 
-  if (def.rootSubItems && role >= ROLE.SUPER_ADMIN) {
+  const subItems = def.subItems?.filter(
+    (sub) =>
+      role >= (sub.requiredRole ?? ROLE.GUEST) &&
+      (!sub.featureGate ||
+        role >= ROLE.SUPER_ADMIN ||
+        runtime.userPortraitVisible)
+  )
+  if (subItems && subItems.length > 1) {
     return {
       id: def.id,
       title,
       icon: def.icon,
       requiredRole: def.requiredRole,
-      items: def.rootSubItems.map((sub) => ({
+      items: subItems.map((sub) => ({
         title: t(sub.titleKey),
         url: sub.url,
       })),

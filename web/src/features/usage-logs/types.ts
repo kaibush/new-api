@@ -51,9 +51,11 @@ export interface CommonFilters {
  */
 export interface CommonLogFilters extends CommonFilters {
   model?: string
+  exactModel?: boolean
   token?: string
   group?: string
   username?: string
+  userId?: number
   requestId?: string
   upstreamRequestId?: string
 }
@@ -429,8 +431,10 @@ export interface GetLogsParams {
   page_size?: number
   type?: number
   username?: string
+  user_id?: number
   token_name?: string
   model_name?: string
+  model_name_exact?: boolean
   start_timestamp?: number
   end_timestamp?: number
   channel?: number
@@ -453,8 +457,10 @@ export interface GetLogsResponse {
 export interface GetLogStatsParams {
   type?: number
   username?: string
+  user_id?: number
   token_name?: string
   model_name?: string
+  model_name_exact?: boolean
   start_timestamp?: number
   end_timestamp?: number
   channel?: number

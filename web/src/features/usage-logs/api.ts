@@ -65,14 +65,20 @@ export const getAllLogs = (params: GetLogsParams = {}) =>
   fetchLogs('/api/log/', params)
 
 export const getUserLogs = (
-  params: Omit<GetLogsParams, 'username' | 'channel'> = {}
+  params: Omit<
+    GetLogsParams,
+    'username' | 'channel' | 'user_id' | 'model_name_exact'
+  > = {}
 ) => fetchLogs('/api/log/self', params)
 
 export const getLogStats = (params: GetLogStatsParams = {}) =>
   fetchLogStats('/api/log/stat', params)
 
 export const getUserLogStats = (
-  params: Omit<GetLogStatsParams, 'username' | 'channel'> = {}
+  params: Omit<
+    GetLogStatsParams,
+    'username' | 'channel' | 'user_id' | 'model_name_exact'
+  > = {}
 ) => fetchLogStats('/api/log/self/stat', params)
 
 export async function getUserInfo(

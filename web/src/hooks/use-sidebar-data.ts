@@ -33,6 +33,7 @@ import {
   useIsSidebarModuleVisible,
   useSidebarLayout,
 } from '@/hooks/use-sidebar-config'
+import { canReadUserPortrait } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import {
   resolveSidebarNavGroups,
@@ -42,6 +43,9 @@ import { useAuthStore } from '@/stores/auth-store'
 
 export function useSidebarRuntimeContext(): SidebarRuntimeContext {
   const userID = useAuthStore((s) => s.auth.user?.id)
+  const userPortraitVisible = useAuthStore((s) =>
+    canReadUserPortrait(s.auth.user)
+  )
   const { chatPresets, serverAddress } = useChatPresets()
   const tickets = useQuery({ ...ticketSettingsQuery, enabled: Boolean(userID) })
   const showExemptions = useIsSidebarModuleVisible('/filter-exemption')
@@ -73,6 +77,7 @@ export function useSidebarRuntimeContext(): SidebarRuntimeContext {
         showExemptions &&
         (exemptions.data?.available === true ||
           exemptions.data?.state === 'banned'),
+      userPortraitVisible,
     }),
     [
       chatPresets,
@@ -85,6 +90,7 @@ export function useSidebarRuntimeContext(): SidebarRuntimeContext {
       showExemptions,
       exemptions.data?.available,
       exemptions.data?.state,
+      userPortraitVisible,
     ]
   )
 }

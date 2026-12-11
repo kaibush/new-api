@@ -1130,6 +1130,16 @@ type TaskInfo struct {
 	TotalTokens      int             `json:"total_tokens,omitempty"`      // 用于按倍率计费
 	UsageFacts       map[string]any  `json:"usage_facts,omitempty"`
 	PluginState      json.RawMessage `json:"plugin_state,omitempty"`
+
+	TokenUsage TaskTokenUsage `json:"-"`
+}
+
+// TaskTokenUsage is reported by providers with token-based usage. Some legacy
+// TaskInfo billing fields also carry provider credit units.
+type TaskTokenUsage struct {
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
 }
 
 func FailTaskInfo(reason string) *TaskInfo {

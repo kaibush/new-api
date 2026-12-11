@@ -56,7 +56,8 @@ afterEach(() => {
 function sidebarFor(
   admin?: object | string,
   role: number = ROLE.USER,
-  legacyUserSidebar?: object
+  legacyUserSidebar?: object,
+  canReadPortrait = false
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -79,7 +80,10 @@ function sidebarFor(
     id: 1,
     username: 'alice',
     role,
-    permissions: { sidebar_settings: false },
+    permissions: {
+      sidebar_settings: false,
+      admin_permissions: { user_portrait: { read: canReadPortrait } },
+    },
     sidebar_modules: legacyUserSidebar ? JSON.stringify(legacyUserSidebar) : '',
   })
   function Wrapper(props: { children: ReactNode }) {
@@ -111,11 +115,39 @@ describe('permission group navigation', () => {
       if (visible) {
         expect(parent?.items).toEqual([
           { title: 'All users', url: '/users' },
+          { title: 'User portrait', url: '/users/portrait' },
           { title: 'Permission groups', url: '/users/permission-groups' },
         ])
       } else {
         expect(parent).toBeUndefined()
       }
+    }
+  )
+})
+
+describe('user portrait navigation', () => {
+  it.each([
+    [ROLE.SUPER_ADMIN, false, true],
+    [ROLE.ADMIN, true, true],
+    [ROLE.ADMIN, false, false],
+    [ROLE.USER, true, false],
+  ] as const)(
+    'role %s with assignment %s exposes the portrait link %s',
+    (role, granted, expected) => {
+      const { result } = sidebarFor(
+        { admin: { enabled: true, user: true } },
+        role,
+        undefined,
+        granted
+      )
+
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) =>
+            item.items?.some((child) => child.url === '/users/portrait')
+          )
+      ).toBe(expected)
     }
   )
 })

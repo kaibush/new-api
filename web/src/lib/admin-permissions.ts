@@ -27,6 +27,7 @@ export const ADMIN_PERMISSION_RESOURCES = {
   AUDIT: 'audit',
   CHANNEL: 'channel',
   TASK_PLUGIN: 'task_plugin',
+  USER_PORTRAIT: 'user_portrait',
 } as const
 
 export const ADMIN_PERMISSION_ACTIONS = {
@@ -83,6 +84,19 @@ export function hasPermission(
   if (!user) return false
   if (user.role === ROLE.SUPER_ADMIN) return true
   return user.permissions?.admin_permissions?.[resource]?.[action] === true
+}
+
+export function canReadUserPortrait(
+  user: AuthUser | null | undefined
+): boolean {
+  return (
+    (user?.role ?? ROLE.GUEST) >= ROLE.ADMIN &&
+    hasPermission(
+      user,
+      ADMIN_PERMISSION_RESOURCES.USER_PORTRAIT,
+      ADMIN_PERMISSION_ACTIONS.READ
+    )
+  )
 }
 
 // roleGrants returns the baseline grant matrix for the given role key.

@@ -105,6 +105,8 @@ export type SidebarItemLegacyMapping = {
 export type SidebarItemSubLink = {
   titleKey: string
   url: string
+  requiredRole?: number
+  featureGate?: 'user_portrait'
 }
 
 export type SidebarItemDefinition = {
@@ -118,7 +120,7 @@ export type SidebarItemDefinition = {
   type?: 'chat-presets'
   activeUrls?: string[]
   configUrls?: string[]
-  rootSubItems?: SidebarItemSubLink[]
+  subItems?: SidebarItemSubLink[]
   requiredRole?: number
   featureGate?: SidebarFeatureGate
   defaultEnabled: boolean
@@ -409,10 +411,19 @@ export const SIDEBAR_ITEM_REGISTRY: readonly SidebarItemDefinition[] = [
     descriptionKey: 'Administer user accounts and roles.',
     icon: Users,
     url: '/users',
-    configUrls: ['/users', '/users/permission-groups'],
-    rootSubItems: [
+    configUrls: ['/users', '/users/portrait', '/users/permission-groups'],
+    subItems: [
       { titleKey: 'All users', url: '/users' },
-      { titleKey: 'Permission groups', url: '/users/permission-groups' },
+      {
+        titleKey: 'User portrait',
+        url: '/users/portrait',
+        featureGate: 'user_portrait',
+      },
+      {
+        titleKey: 'Permission groups',
+        url: '/users/permission-groups',
+        requiredRole: ROLE.SUPER_ADMIN,
+      },
     ],
     requiredRole: ROLE.ADMIN,
     defaultEnabled: true,

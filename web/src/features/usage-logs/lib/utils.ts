@@ -185,6 +185,9 @@ export function buildApiParams(config: {
     page_size: pageSize,
     ...(searchParams.type ? { type: processType(searchParams.type) } : {}),
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
+    ...(isAdmin && searchParams.model && searchParams.exactModel === true
+      ? { model_name_exact: true }
+      : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
     ...(isAdmin && searchParams.channel
@@ -192,6 +195,12 @@ export function buildApiParams(config: {
       : {}),
     ...(isAdmin && searchParams.username
       ? { username: String(searchParams.username) }
+      : {}),
+    ...(isAdmin &&
+    typeof searchParams.userId === 'number' &&
+    Number.isSafeInteger(searchParams.userId) &&
+    searchParams.userId > 0
+      ? { user_id: searchParams.userId }
       : {}),
     ...(searchParams.requestId
       ? { request_id: String(searchParams.requestId) }
@@ -212,6 +221,9 @@ export function buildApiParams(config: {
           params.type = processType(value)
           break
         case 'model_name':
+          if (String(value) !== params.model_name) {
+            delete params.model_name_exact
+          }
           params.model_name = String(value)
           break
         case 'token_name':

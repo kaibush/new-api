@@ -646,6 +646,7 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 		CompletionTokens: positiveInt(parsed.Immediate.CompletionTokens), TotalTokens: positiveInt(parsed.Immediate.TotalTokens),
 	}
 	response.Immediate = immediate
+	defer a.captureTaskTokenUsage(immediate, info.UpstreamModelName, info.OriginModelName)
 	if immediate.Status != model.TaskStatusSuccess || !a.hasHook(c.Request.Context(), "extractUsageOnComplete") {
 		return response, nil
 	}
@@ -836,6 +837,7 @@ func (a *TaskAdaptor) ParseBatchResult(tasks []*model.Task, resp *http.Response,
 				upstreamModel, _ := itemCtx["upstreamModel"].(string)
 				originModel, _ := itemCtx["model"].(string)
 				a.applyCompletionUsageFacts(&info, facts, upstreamModel, originModel)
+				a.captureTaskTokenUsage(&info, upstreamModel, originModel)
 			}
 		}
 		results[item.TaskID] = &service.BatchTaskResult{TaskInfo: info, Action: item.Action, SubmitTime: item.SubmitTime, StartTime: item.StartTime, FinishTime: item.FinishTime, Data: item.Data}
@@ -905,6 +907,9 @@ func (a *TaskAdaptor) ParseTaskResult(task *model.Task, resp *http.Response, bod
 			a.applyCompletionUsageFacts(result, facts, upstreamModel, originModel)
 		}
 	}
+	upstreamModel, _ := ctx["upstreamModel"].(string)
+	originModel, _ := ctx["model"].(string)
+	a.captureTaskTokenUsage(result, upstreamModel, originModel)
 	taskStatus := model.TaskStatus(result.Status)
 	logger.LogDebug(
 		context.Background(),
@@ -939,6 +944,37 @@ func (a *TaskAdaptor) applyCompletionUsageFacts(result *relaycommon.TaskInfo, fa
 		result.TotalTokens = positiveInt(totalTokens)
 	}
 	return nil
+}
+
+// Older adaptors can place credits in the normalized billing fields. Only a
+// token-based usage schema identifies those fields as model token counts.
+func (a *TaskAdaptor) captureTaskTokenUsage(result *relaycommon.TaskInfo, models ...string) {
+	if result.Status != model.TaskStatusSuccess {
+		return
+	}
+	schema, _ := a.plugin.Meta.UsageForModels(models...)
+	usesTokens := false
+	usage := relaycommon.TaskTokenUsage{}
+	for field, definition := range schema {
+		if definition.Type != "number" || definition.Unit != "token" {
+			continue
+		}
+		usesTokens = true
+		value := positiveInt(result.UsageFacts[field])
+		switch field {
+		case "prompt_tokens", "promptTokens", "input_tokens", "inputTokens":
+			usage.PromptTokens = max(usage.PromptTokens, value)
+		case "completion_tokens", "completionTokens", "output_tokens", "outputTokens":
+			usage.CompletionTokens = max(usage.CompletionTokens, value)
+		case "total_tokens", "totalTokens", "tokens":
+			usage.TotalTokens = max(usage.TotalTokens, value)
+		}
+	}
+	if usesTokens && positiveInt(result.UsageFacts["upstreamUnits"]) == 0 {
+		usage.CompletionTokens = max(usage.CompletionTokens, result.CompletionTokens)
+		usage.TotalTokens = max(usage.TotalTokens, result.TotalTokens)
+	}
+	result.TokenUsage = usage
 }
 
 func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {

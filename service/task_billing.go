@@ -100,6 +100,36 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
 }
 
+// RecordCompletedTaskTokenUsage attaches reported token counts to the task's
+// submission hour. Submission already contributes the request and its charge.
+func RecordCompletedTaskTokenUsage(task *model.Task, result *relaycommon.TaskInfo) {
+	if task == nil || task.Status != model.TaskStatusSuccess || result == nil || result.TokenUsage == (relaycommon.TaskTokenUsage{}) {
+		return
+	}
+	usage := result.TokenUsage
+	submittedAt := task.SubmitTime
+	if submittedAt <= 0 {
+		submittedAt = task.CreatedAt
+	}
+	if submittedAt <= 0 {
+		submittedAt = common.GetTimestamp()
+	}
+	model.LogQuotaData(model.QuotaDataLogParams{
+		UserID:           task.UserId,
+		ModelName:        taskModelName(task),
+		CreatedAt:        submittedAt,
+		TokenUsed:        usage.TotalTokens,
+		PromptTokens:     usage.PromptTokens,
+		CompletionTokens: usage.CompletionTokens,
+		UseGroup:         task.Group,
+		TokenID:          task.PrivateData.TokenId,
+		ChannelID:        task.ChannelId,
+		NodeName:         task.PrivateData.NodeName,
+		Adjustment:       true,
+		PortraitOnly:     true,
+	})
+}
+
 // ---------------------------------------------------------------------------
 // 异步任务计费辅助函数
 // ---------------------------------------------------------------------------
@@ -302,6 +332,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		TokenId:   task.PrivateData.TokenId,
 		Group:     task.Group,
 		Other:     other,
+		NodeName:  task.PrivateData.NodeName,
 	})
 
 	if err := model.CompleteCheckinUsage(task.UserId, fmt.Sprintf("task:%d", task.ID), 0, task.PrivateData.CheckinFundingSource); err != nil {

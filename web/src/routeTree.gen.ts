@@ -64,6 +64,7 @@ import { Route as AuthenticatedUsageLogsSectionRouteImport } from './routes/_aut
 import { Route as AuthenticatedUsageLogsAuditRouteImport } from './routes/_authenticated/usage-logs/audit'
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
 import { Route as AuthenticatedUsersPermissionGroupsRouteImport } from './routes/_authenticated/users/permission-groups'
+import { Route as AuthenticatedUsersPortraitRouteImport } from './routes/_authenticated/users/portrait'
 import { Route as AuthenticatedWalletIndexRouteImport } from './routes/_authenticated/wallet/index'
 import { Route as PricingModelIdIndexRouteImport } from './routes/pricing/$modelId/index'
 import { Route as AuthenticatedSystemSettingsAuthIndexRouteImport } from './routes/_authenticated/system-settings/auth/index'
@@ -381,6 +382,12 @@ const AuthenticatedUsersPermissionGroupsRoute =
     path: '/users/permission-groups',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedUsersPortraitRoute =
+  AuthenticatedUsersPortraitRouteImport.update({
+    id: '/users/portrait',
+    path: '/users/portrait',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedWalletIndexRoute =
   AuthenticatedWalletIndexRouteImport.update({
     id: '/wallet/',
@@ -526,6 +533,7 @@ export interface FileRoutesByFullPath {
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/users/permission-groups': typeof AuthenticatedUsersPermissionGroupsRoute
+  '/users/portrait': typeof AuthenticatedUsersPortraitRoute
   '/channel-status/': typeof AuthenticatedChannelStatusIndexRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
   '/community/': typeof AuthenticatedCommunityIndexRoute
@@ -598,6 +606,7 @@ export interface FileRoutesByTo {
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/users/permission-groups': typeof AuthenticatedUsersPermissionGroupsRoute
+  '/users/portrait': typeof AuthenticatedUsersPortraitRoute
   '/channel-status': typeof AuthenticatedChannelStatusIndexRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
   '/community': typeof AuthenticatedCommunityIndexRoute
@@ -674,6 +683,7 @@ export interface FileRoutesById {
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/_authenticated/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/_authenticated/users/permission-groups': typeof AuthenticatedUsersPermissionGroupsRoute
+  '/_authenticated/users/portrait': typeof AuthenticatedUsersPortraitRoute
   '/_authenticated/channel-status/': typeof AuthenticatedChannelStatusIndexRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
   '/_authenticated/community/': typeof AuthenticatedCommunityIndexRoute
@@ -749,6 +759,7 @@ export interface FileRouteTypes {
     | '/usage-logs/$section'
     | '/usage-logs/audit'
     | '/users/permission-groups'
+    | '/users/portrait'
     | '/channel-status/'
     | '/channels/'
     | '/community/'
@@ -821,6 +832,7 @@ export interface FileRouteTypes {
     | '/usage-logs/$section'
     | '/usage-logs/audit'
     | '/users/permission-groups'
+    | '/users/portrait'
     | '/channel-status'
     | '/channels'
     | '/community'
@@ -896,6 +908,7 @@ export interface FileRouteTypes {
     | '/_authenticated/usage-logs/$section'
     | '/_authenticated/usage-logs/audit'
     | '/_authenticated/users/permission-groups'
+    | '/_authenticated/users/portrait'
     | '/_authenticated/channel-status/'
     | '/_authenticated/channels/'
     | '/_authenticated/community/'
@@ -1340,6 +1353,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersPermissionGroupsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/users/portrait': {
+      id: '/_authenticated/users/portrait'
+      path: '/users/portrait'
+      fullPath: '/users/portrait'
+      preLoaderRoute: typeof AuthenticatedUsersPortraitRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/wallet/': {
       id: '/_authenticated/wallet/'
       path: '/wallet'
@@ -1573,6 +1593,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
   AuthenticatedUsageLogsAuditRoute: typeof AuthenticatedUsageLogsAuditRoute
   AuthenticatedUsersPermissionGroupsRoute: typeof AuthenticatedUsersPermissionGroupsRoute
+  AuthenticatedUsersPortraitRoute: typeof AuthenticatedUsersPortraitRoute
   AuthenticatedChannelStatusIndexRoute: typeof AuthenticatedChannelStatusIndexRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
   AuthenticatedCommunityIndexRoute: typeof AuthenticatedCommunityIndexRoute
@@ -1609,6 +1630,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedUsageLogsAuditRoute: AuthenticatedUsageLogsAuditRoute,
   AuthenticatedUsersPermissionGroupsRoute:
     AuthenticatedUsersPermissionGroupsRoute,
+  AuthenticatedUsersPortraitRoute: AuthenticatedUsersPortraitRoute,
   AuthenticatedChannelStatusIndexRoute: AuthenticatedChannelStatusIndexRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
   AuthenticatedCommunityIndexRoute: AuthenticatedCommunityIndexRoute,
