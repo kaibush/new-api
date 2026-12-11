@@ -169,6 +169,28 @@ func TestUserPortraitAPI(t *testing.T) {
 			require.NoError(t, model.SaveQuotaDataCache())
 			assert.JSONEq(t, analytics.Body.String(), get(analyticsPath, adminSession, admin.Id).Body.String())
 
+			rankingHour := start - 86400
+			reusedName := "reused-" + suffix
+			require.NoError(t, db.Create(&[]model.QuotaData{
+				{UserID: targetID, Username: member.Username, CreatedAt: rankingHour, ModelName: "gpt-local", Count: 2, Quota: 40, TokenUsed: 100},
+				{UserID: targetID, Username: member.Username, CreatedAt: rankingHour, ModelName: "other-model", Count: 3, Quota: 60, TokenUsed: 300},
+				{UserID: targetID, Username: reusedName, CreatedAt: rankingHour, ModelName: "gpt-local", Count: 1, Quota: 20, TokenUsed: 70},
+				{UserID: admin.Id, Username: reusedName, CreatedAt: rankingHour, ModelName: "gpt-local", Count: 4, Quota: 30, TokenUsed: 90},
+			}).Error)
+			rankingPath := fmt.Sprintf("/api/data/users?start_timestamp=%d&end_timestamp=%d", rankingHour, rankingHour)
+			ranking := get(rankingPath, adminSession, admin.Id)
+			require.Equal(t, http.StatusOK, ranking.Code, ranking.Body.String())
+			var rankings struct {
+				Success bool
+				Data    []model.QuotaData
+			}
+			require.NoError(t, common.Unmarshal(ranking.Body.Bytes(), &rankings))
+			require.True(t, rankings.Success, ranking.Body.String())
+			assert.ElementsMatch(t, []model.QuotaData{
+				{UserID: targetID, Username: member.Username, CreatedAt: rankingHour, Count: 5, Quota: 100, TokenUsed: 400},
+				{Username: reusedName, CreatedAt: rankingHour, Count: 5, Quota: 50, TokenUsed: 160},
+			}, rankings.Data)
+
 			// A historical name change and a model name containing a literal percent
 			// must both survive the drilldown filters, including on a separate log DB.
 			require.NoError(t, logDB.Create(&[]model.Log{

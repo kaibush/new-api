@@ -18,6 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import {
   act,
   cleanup,
   render,
@@ -35,6 +42,8 @@ import { ModelsQuickFilter } from '@/features/dashboard/components/models/models
 import { getDashboardPresetRange } from '@/features/dashboard/lib/filters'
 import type { UserChartsFilters } from '@/features/dashboard/types'
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { UserCharts } from '../user-charts'
 
@@ -88,6 +97,7 @@ afterEach(async () => {
   i18next.options.nsSeparator = ':'
   cleanup()
   client.clear()
+  useAuthStore.getState().auth.reset()
   localStorage.clear()
   await i18next.changeLanguage('en')
 })
@@ -283,6 +293,227 @@ it('preserves long usernames and places filters in a responsive grid without hor
   )
   expect(filters).not.toHaveClass('overflow-x-auto')
 })
+
+it('opens the ranked user portrait with the keyboard and keeps the dashboard filters in place', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'staff',
+    role: ROLE.ADMIN,
+    permissions: { admin_permissions: { user_portrait: { read: true } } },
+  })
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
+    const start = config?.params?.start_timestamp
+    switch (url) {
+      case '/api/data/users':
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                username: 'alice',
+                user_id: 42,
+                created_at: start,
+                token_used: 400,
+              },
+              {
+                username: 'alice',
+                user_id: 42,
+                created_at: start + 3600,
+                token_used: 200,
+              },
+              {
+                username: 'reused',
+                user_id: 43,
+                created_at: start,
+                token_used: 300,
+              },
+              {
+                username: 'reused',
+                user_id: 44,
+                created_at: start + 3600,
+                token_used: 100,
+              },
+              {
+                username: 'unattributed',
+                user_id: 0,
+                created_at: start,
+                token_used: 100,
+              },
+            ],
+          },
+        }
+      case '/api/user/42/portrait/summary':
+        return {
+          data: {
+            success: true,
+            data: {
+              user: {
+                id: 42,
+                username: 'alice',
+                display_name: 'Alice Example',
+                status: 1,
+                role: ROLE.USER,
+                group: 'default',
+              },
+              balance: {
+                total_available_quota: 500000,
+                wallet_quota: 500000,
+                subscription_quota: 0,
+                unlimited_subscription: false,
+                active_subscriptions: 0,
+                checkin_quota: 0,
+                aff_quota: 0,
+                lifetime_used_quota: 100,
+                lifetime_request_count: 10,
+                avg_daily_quota_7d: 0,
+              },
+            },
+          },
+        }
+      case '/api/user/42/portrait/analytics':
+        return {
+          data: {
+            success: true,
+            data: {
+              meta: { ...config?.params, timezone: 'UTC' },
+              kpis: {
+                quota: 0,
+                refund_quota: 0,
+                total_tokens: 0,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                unsplit_tokens: 0,
+                request_count: 0,
+                distinct_models: 0,
+                active_buckets: 0,
+                total_buckets: 1,
+              },
+              models: [],
+              tags: [],
+            },
+          },
+        }
+      default:
+        throw new Error(`Unexpected request: ${url}`)
+    }
+  })
+  const root = createRootRoute()
+  const dashboard = createRoute({
+    getParentRoute: () => root,
+    path: '/dashboard/users',
+    component: Fixture,
+  })
+  const logs = createRoute({
+    getParentRoute: () => root,
+    path: '/usage-logs/$section',
+  })
+  const history = createMemoryHistory({ initialEntries: ['/dashboard/users'] })
+  const router = createRouter({
+    routeTree: root.addChildren([dashboard, logs]),
+    history,
+  })
+  await router.load()
+
+  const user = userEvent.setup()
+  render(<RouterProvider router={router} />)
+  await screen.findByRole('table')
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Usage Metric' }),
+    'tokens'
+  )
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Time Granularity' }),
+    'week'
+  )
+  const ranking = within(
+    screen.getByRole('table', { name: 'User Token Ranking' })
+  )
+  const trigger = ranking.getByRole('button', { name: 'alice' })
+  expect(ranking.getByText('reused')).toBeVisible()
+  expect(ranking.getByText('unattributed')).toBeVisible()
+  expect(ranking.getAllByRole('button')).toEqual([trigger])
+  expect(get).toHaveBeenCalledTimes(1)
+  const { start_timestamp, end_timestamp } = get.mock.calls[0][1]?.params ?? {}
+
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const portrait = within(
+    await screen.findByRole('dialog', { name: 'User portrait' })
+  )
+  expect(history.location.href).toBe('/dashboard/users')
+  expect(await portrait.findByText('Alice Example')).toBeVisible()
+  expect(
+    await portrait.findByText('No usage for this time range')
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledWith(
+    '/api/user/42/portrait/analytics',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        start_timestamp,
+        end_timestamp: end_timestamp + 1,
+        granularity: 'week',
+      }),
+    })
+  )
+
+  await user.click(portrait.getByRole('button', { name: 'Yesterday' }))
+  await waitFor(() => {
+    expect(get).toHaveBeenCalledWith(
+      '/api/user/42/portrait/analytics',
+      expect.objectContaining({
+        params: expect.objectContaining({
+          preset: 'yesterday',
+          granularity: 'hour',
+        }),
+      })
+    )
+  })
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(trigger).toHaveFocus())
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(history.location.href).toBe('/dashboard/users')
+  expect(history.canGoBack()).toBe(false)
+  expect(screen.getByRole('tab', { name: '7 Days' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(
+    screen.getByRole('combobox', { name: 'Time Granularity' })
+  ).toHaveValue('week')
+  expect(screen.getByRole('combobox', { name: 'Usage Metric' })).toHaveValue(
+    'tokens'
+  )
+  expect(
+    get.mock.calls.filter(([url]) => url === '/api/data/users')
+  ).toHaveLength(1)
+})
+
+it.each([ROLE.USER, ROLE.ADMIN])(
+  'shows the username as plain text without portrait permission (role %s)',
+  async (role) => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'viewer', role })
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: [
+          {
+            username: 'alice',
+            user_id: 42,
+            created_at: 1767225600,
+            quota: 500000,
+          },
+        ],
+      },
+    })
+    render(<Fixture />)
+    const ranking = within(await screen.findByRole('table'))
+    expect(ranking.getByText('alice')).toBeVisible()
+    expect(
+      ranking.queryByRole('button', { name: 'alice' })
+    ).not.toBeInTheDocument()
+  }
+)
 
 it.each(['network', 'business'])(
   'shows a retry action after a %s failure and displays recovered data',

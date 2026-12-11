@@ -47,9 +47,9 @@ import type {
 type PortraitControlsProps = {
   search: PortraitSearch
   range: PortraitRange | null
-  recent: readonly number[]
+  recent?: readonly number[]
   fetching: boolean
-  onSelectUser: (userId?: number) => void
+  onSelectUser?: (userId?: number) => void
   onChangeRange: (search: Partial<PortraitSearch>) => void
   onRefresh: () => void
 }
@@ -60,6 +60,8 @@ export function PortraitControls(props: PortraitControlsProps) {
   const [customOpen, setCustomOpen] = useState(false)
   const [draftStart, setDraftStart] = useState<Date>()
   const [draftEnd, setDraftEnd] = useState<Date>()
+  const selectUser = props.onSelectUser
+  const showUserSelector = selectUser !== undefined
   const preset = props.search.preset ?? '7d'
   const presetOptions: [PortraitPreset, string][] = [
     ['today', t('Today')],
@@ -79,6 +81,8 @@ export function PortraitControls(props: PortraitControlsProps) {
   ]
 
   useEffect(() => {
+    if (!showUserSelector) return
+
     const focusPicker = (event: KeyboardEvent) => {
       if (
         event.key !== '/' ||
@@ -103,7 +107,7 @@ export function PortraitControls(props: PortraitControlsProps) {
     }
     window.addEventListener('keydown', focusPicker)
     return () => window.removeEventListener('keydown', focusPicker)
-  }, [pickerId])
+  }, [pickerId, showUserSelector])
 
   function setCustomRangeOpen(open: boolean) {
     if (open) {
@@ -118,65 +122,75 @@ export function PortraitControls(props: PortraitControlsProps) {
   const start = draftStart ? Math.floor(draftStart.getTime() / 1000) : undefined
   const end = draftEnd ? Math.floor(draftEnd.getTime() / 1000) : undefined
   const valid = validatePortraitRange(start, end)
+  const refreshButton = (
+    <Button
+      variant='ghost'
+      size='icon-sm'
+      className='ml-auto'
+      title={t('Refresh')}
+      aria-label={t('Refresh')}
+      disabled={props.fetching}
+      onClick={props.onRefresh}
+    >
+      <RefreshCw
+        aria-hidden='true'
+        className={cn(props.fetching && 'motion-safe:animate-spin')}
+      />
+    </Button>
+  )
 
   return (
     <div
       className={cn(
         'bg-background/95 rounded-xl border px-3 py-3 shadow-xs backdrop-blur md:px-4',
-        props.search.userId && 'sticky top-0 z-20'
+        showUserSelector && props.search.userId && 'sticky top-0 z-20'
       )}
     >
-      <div className='flex flex-wrap items-center gap-2.5'>
-        <div className='flex min-w-0 flex-1 items-center gap-2 sm:max-w-sm'>
-          <div className='min-w-0 flex-1'>
-            <UserSelector
-              id={pickerId}
-              value={props.search.userId}
-              onChange={props.onSelectUser}
-            />
+      {selectUser && (
+        <div className='flex flex-wrap items-center gap-2.5'>
+          <div className='flex min-w-0 flex-1 items-center gap-2 sm:max-w-sm'>
+            <div className='min-w-0 flex-1'>
+              <UserSelector
+                id={pickerId}
+                value={props.search.userId}
+                onChange={selectUser}
+              />
+            </div>
+            <kbd
+              aria-hidden='true'
+              className='border-border bg-muted/60 text-muted-foreground hidden shrink-0 rounded border px-1.5 font-mono text-xs sm:inline'
+            >
+              /
+            </kbd>
           </div>
-          <kbd
-            aria-hidden='true'
-            className='border-border bg-muted/60 text-muted-foreground hidden shrink-0 rounded border px-1.5 font-mono text-xs sm:inline'
-          >
-            /
-          </kbd>
+          {props.recent && props.recent.length > 0 && (
+            <div className='flex min-w-0 flex-wrap items-center gap-1.5 max-sm:basis-full'>
+              <span className='text-muted-foreground mr-0.5 text-xs'>
+                {t('Recently viewed')}
+              </span>
+              {props.recent.map((id) => (
+                <Button
+                  key={id}
+                  variant='ghost'
+                  size='sm'
+                  className='border-border/75 max-w-40 border px-2 font-normal'
+                  onClick={() => selectUser(id)}
+                >
+                  <UserIdentity userId={id} />
+                </Button>
+              ))}
+            </div>
+          )}
+          {refreshButton}
         </div>
-        {props.recent.length > 0 && (
-          <div className='flex min-w-0 flex-wrap items-center gap-1.5 max-sm:basis-full'>
-            <span className='text-muted-foreground mr-0.5 text-xs'>
-              {t('Recently viewed')}
-            </span>
-            {props.recent.map((id) => (
-              <Button
-                key={id}
-                variant='ghost'
-                size='sm'
-                className='border-border/75 max-w-40 border px-2 font-normal'
-                onClick={() => props.onSelectUser(id)}
-              >
-                <UserIdentity userId={id} />
-              </Button>
-            ))}
-          </div>
-        )}
-        <Button
-          variant='ghost'
-          size='icon-sm'
-          className='ml-auto'
-          title={t('Refresh')}
-          aria-label={t('Refresh')}
-          disabled={props.fetching}
-          onClick={props.onRefresh}
-        >
-          <RefreshCw
-            aria-hidden='true'
-            className={cn(props.fetching && 'motion-safe:animate-spin')}
-          />
-        </Button>
-      </div>
+      )}
       {props.search.userId && (
-        <div className='mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5'>
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2',
+            showUserSelector && 'mt-2.5 border-t pt-2.5'
+          )}
+        >
           <div
             role='group'
             aria-label={t('Date Range')}
@@ -263,26 +277,29 @@ export function PortraitControls(props: PortraitControlsProps) {
               </div>
             </Dialog>
           </div>
-          <Select
-            value={props.range?.granularity ?? 'day'}
-            items={granularities}
-            onValueChange={(value) => {
-              if (value) props.onChangeRange({ granularity: value })
-            }}
-          >
-            <SelectTrigger aria-label={t('Chart interval')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {granularities.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <div className='ml-auto flex items-center gap-1.5'>
+            <Select
+              value={props.range?.granularity ?? 'day'}
+              items={granularities}
+              onValueChange={(value) => {
+                if (value) props.onChangeRange({ granularity: value })
+              }}
+            >
+              <SelectTrigger aria-label={t('Chart interval')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {granularities.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {!showUserSelector && refreshButton}
+          </div>
         </div>
       )}
     </div>

@@ -423,8 +423,11 @@ func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData
 
 func GetQuotaDataGroupByUser(startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
 	var quotaDatas []*QuotaData
+	// A historical username can have belonged to multiple accounts. Only link a
+	// bucket to a portrait when all of its usage belongs to the same user ID.
 	err = dashboardQuotaData().
-		Select("username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select(`username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used,
+			CASE WHEN COUNT(user_id) = COUNT(*) AND MIN(user_id) = MAX(user_id) THEN MIN(user_id) ELSE 0 END AS user_id`).
 		Where("created_at >= ? and created_at <= ?", startTime, endTime).
 		Group("username, created_at").
 		Find(&quotaDatas).Error

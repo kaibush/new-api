@@ -751,6 +751,7 @@ export function processUserChartData(
   if (!data || data.length === 0) return emptyResult
 
   const userQuotaTotal = new Map<string, number>()
+  const userIds = new Map<string, number | undefined>()
   data.forEach((item) => {
     const username = item.username || 'unknown'
     const prev = userQuotaTotal.get(username) || 0
@@ -758,6 +759,12 @@ export function processUserChartData(
       username,
       prev + (Number(metric === 'tokens' ? item.token_used : item.quota) || 0)
     )
+    const userId = item.user_id && item.user_id > 0 ? item.user_id : undefined
+    if (!userIds.has(username)) {
+      userIds.set(username, userId)
+    } else if (userIds.get(username) !== userId) {
+      userIds.set(username, undefined)
+    }
   })
 
   const sorted = [...userQuotaTotal.entries()].sort(
@@ -773,6 +780,7 @@ export function processUserChartData(
   )
   const ranking = selected.map(([username, value]) => ({
     username,
+    userId: userIds.get(username),
     value,
     valueDisplay: formatVal(value),
     color: userColorMap[username],

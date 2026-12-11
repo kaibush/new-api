@@ -178,6 +178,8 @@ export function UserCharts(props: UserChartsProps) {
                   data={chartData.ranking}
                   metric={metric}
                   title={rankTitle}
+                  timeRange={timeRange}
+                  granularity={props.filters.timeGranularity}
                 />
               </CardContent>
             </Card>

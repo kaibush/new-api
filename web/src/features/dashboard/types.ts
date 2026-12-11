@@ -255,6 +255,7 @@ export interface ProcessedChartData {
 
 export interface UserRankingItem {
   username: string
+  userId?: number
   value: number
   valueDisplay: string
   color: string
