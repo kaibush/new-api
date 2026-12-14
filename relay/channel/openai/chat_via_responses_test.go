@@ -144,6 +144,84 @@ func TestOaiResponsesToChatStreamHandlerConvertsClaudeSSETerminalsAndUsage(t *te
 	)
 }
 
+func TestOaiStreamHandlerPreservesClaudeTerminalEvents(t *testing.T) {
+	oldMode, oldTimeout := gin.Mode(), constant.StreamingTimeout
+	gin.SetMode(gin.TestMode)
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() {
+		gin.SetMode(oldMode)
+		constant.StreamingTimeout = oldTimeout
+	})
+
+	start := `"choices":[{"index":0,"delta":{"role":"assistant"}}]`
+	text := `"choices":[{"index":0,"delta":{"content":"hello"}}]`
+	tool := `"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}}]`
+	stop := `"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]`
+	toolStop := `"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]`
+	lengthStop := `"choices":[{"index":0,"delta":{},"finish_reason":"length"}]`
+	usage := `"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}`
+	tail := `"choices":[{"index":0,"delta":{},"finish_reason":null}],` + usage
+	cases := []struct {
+		name, stopReason string
+		chunks           []string
+		truncated        bool
+	}{
+		{name: "standard usage tail", stopReason: "end_turn", chunks: []string{start, text, stop, `"choices":[],` + usage}},
+		{name: "empty delta usage tail", stopReason: "end_turn", chunks: []string{start, text, stop, tail}},
+		{name: "tool usage tail", stopReason: "tool_use", chunks: []string{start, tool, toolStop, tail}},
+		{name: "length usage tail", stopReason: "max_tokens", chunks: []string{start, text, lengthStop, tail}},
+		{name: "empty delta without usage", stopReason: "end_turn", chunks: []string{start, text, stop, `"choices":[{"index":0,"delta":{}}]`}},
+		{name: "single chunk", stopReason: "end_turn", chunks: []string{`"choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}],` + usage}},
+		{name: "already completed", stopReason: "end_turn", chunks: []string{start, text, stop + "," + usage, tail}},
+		{name: "truncated stream", chunks: []string{start, text}, truncated: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var body strings.Builder
+			for _, chunk := range tc.chunks {
+				body.WriteString(`data: {"id":"chatcmpl_1","model":"gpt-test",` + chunk + "}\n\n")
+			}
+			if !tc.truncated {
+				body.WriteString("data: [DONE]\n\n")
+			}
+			c, recorder, resp, info := newResponsesChatTestContext(t, body.String(), true)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			info.RelayFormat = types.RelayFormatClaude
+			info.ShouldIncludeUsage = false
+
+			gotUsage, apiErr := OaiStreamHandler(c, info, resp)
+			require.Nil(t, apiErr)
+			require.NotNil(t, gotUsage)
+			got := recorder.Body.String()
+			assert.Equal(t, 1, strings.Count(got, "event: message_start\n"))
+			assert.Contains(t, got, "event: content_block_delta\n")
+			if tc.truncated {
+				assert.NotContains(t, got, "event: message_delta\n")
+				assert.NotContains(t, got, "event: message_stop\n")
+				assert.Equal(t, relaycommon.StreamEndReasonEOF, info.StreamStatus.EndReason)
+				return
+			}
+			assert.Equal(t, 1, strings.Count(got, "event: content_block_stop\n"))
+			assert.Equal(t, 1, strings.Count(got, "event: message_delta\n"))
+			assert.Equal(t, 1, strings.Count(got, "event: message_stop\n"))
+			requireOrderedSubstrings(t, got,
+				"event: message_start\n",
+				"event: content_block_delta\n",
+				"event: content_block_stop\n",
+				"event: message_delta\n",
+				`"stop_reason":"`+tc.stopReason+`"`,
+				"event: message_stop\n",
+			)
+			if tc.name != "empty delta without usage" {
+				assert.Equal(t, 2, gotUsage.PromptTokens)
+				assert.Equal(t, 3, gotUsage.CompletionTokens)
+				assert.Contains(t, got, `"input_tokens":2`)
+				assert.Contains(t, got, `"output_tokens":3`)
+			}
+		})
+	}
+}
+
 func TestOaiResponsesToChatBufferedStreamHandlerReturnsJSONFromSSE(t *testing.T) {
 	oldMode := gin.Mode()
 	gin.SetMode(gin.TestMode)

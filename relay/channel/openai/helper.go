@@ -210,7 +210,13 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 			return
 		}
 
-		info.ClaudeConvertInfo.Usage = usage
+		info.IncrSendResponseCount()
+		state := info.EnsureClaudeConvertInfo()
+		state.Usage = usage
+		// Usage tails can have an empty delta after an earlier finish_reason.
+		if state.FinishReason != "" && len(streamResponse.Choices) > 0 && !streamResponse.IsFinished() {
+			streamResponse.Choices[0].FinishReason = &state.FinishReason
+		}
 
 		result, err := service.ConvertStreamResponse(c, info, types.RelayFormatClaude, &streamResponse)
 		if err != nil {
@@ -225,7 +231,6 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 		for _, resp := range claudeResponses {
 			_ = helper.ClaudeData(c, *resp)
 		}
-		info.ClaudeConvertInfo.Done = true
 
 	case types.RelayFormatGemini:
 		var streamResponse dto.ChatCompletionsStreamResponse
