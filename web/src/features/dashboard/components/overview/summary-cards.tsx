@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 
 import { StaggerContainer, StaggerItem } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
+import { UserConcurrencyBadge } from '@/components/user-concurrency-badge'
 import { useCheckinBalance } from '@/features/checkin/hooks/use-checkin-balance'
 import { getUserQuotaDates } from '@/features/dashboard/api'
 import { useSummaryCardsConfig } from '@/features/dashboard/hooks/use-dashboard-config'
@@ -267,6 +268,11 @@ export function SummaryCards() {
                 {t('Monitor balance, usage, and request volume')}
               </p>
             </div>
+            <UserConcurrencyBadge
+              enabled={user?.concurrency_limit_enabled}
+              effective={user?.effective_concurrency}
+              active={user?.active_concurrency}
+            />
           </div>
           <StaggerContainer className='grid grid-cols-3 gap-1.5 sm:gap-3'>
             {items.map((it) => (

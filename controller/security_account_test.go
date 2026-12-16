@@ -443,6 +443,9 @@ func TestSecurityAccountProfileReadsPasswordStatusInOneQuery(t *testing.T) {
 			assert.NotContains(t, result.Data, "password")
 			assert.NotContains(t, result.Data, "access_token")
 			assert.NotContains(t, result.Data, "remark")
+			assert.Contains(t, result.Data, "concurrency_limit_enabled")
+			assert.Contains(t, result.Data, "effective_concurrency")
+			assert.Contains(t, result.Data, "active_concurrency")
 
 			bundle, err := service.CreateLoginSession(user.Id, "profile-test", "127.0.0.1", "profile-test")
 			require.NoError(t, err)

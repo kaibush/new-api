@@ -89,6 +89,12 @@ export interface UserProfile {
   telegram_id?: string
   /** LinuxDO ID (OAuth) */
   linux_do_id?: string
+  /** Whether per-user concurrency limit is enabled */
+  concurrency_limit_enabled?: boolean
+  /** Effective per-user concurrency limit (0 means unlimited) */
+  effective_concurrency?: number
+  /** Active in-flight concurrency count */
+  active_concurrency?: number
 }
 
 /**

@@ -55,6 +55,9 @@ export interface AuthUser {
   stripe_customer?: string
   sidebar_modules?: string
   permissions?: UserPermissions
+  concurrency_limit_enabled?: boolean
+  effective_concurrency?: number
+  active_concurrency?: number
 }
 
 export interface LoginSession {
