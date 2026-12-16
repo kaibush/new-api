@@ -337,3 +337,35 @@ it('shows loading placeholders without displaying stale log fields', () => {
     screen.queryByRole('button', { name: /^Model:/ })
   ).not.toBeInTheDocument()
 })
+
+it('shows and copies caller IP on mobile cards for admins and hides it for non-admins', async () => {
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  const { unmount } = renderLogs({
+    admin: true,
+    logs: [{ ...log, ip: '203.0.113.42' }],
+  })
+
+  await user.click(
+    screen.getByRole('button', { name: 'IP Address: 203.0.113.42' })
+  )
+  const dialog = await screen.findByRole('dialog', { name: 'IP Address' })
+  expect(within(dialog).getByText('203.0.113.42')).toBeVisible()
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Copy to clipboard' })
+  )
+  expect(copy).toHaveBeenCalledWith('203.0.113.42')
+  await user.keyboard('{Escape}')
+
+  await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
+  expect(screen.queryByText('203.0.113.42')).not.toBeInTheDocument()
+
+  unmount()
+  renderLogs({
+    admin: false,
+    logs: [{ ...log, ip: '203.0.113.42' }],
+  })
+  expect(
+    screen.queryByRole('button', { name: 'IP Address: 203.0.113.42' })
+  ).not.toBeInTheDocument()
+})

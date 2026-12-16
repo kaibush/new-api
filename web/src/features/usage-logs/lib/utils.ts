@@ -202,6 +202,7 @@ export function buildApiParams(config: {
     searchParams.userId > 0
       ? { user_id: searchParams.userId }
       : {}),
+    ...(isAdmin && searchParams.ip ? { ip: String(searchParams.ip) } : {}),
     ...(searchParams.requestId
       ? { request_id: String(searchParams.requestId) }
       : {}),
@@ -237,6 +238,9 @@ export function buildApiParams(config: {
           break
         case 'username':
           if (isAdmin) params.username = String(value)
+          break
+        case 'ip':
+          if (isAdmin) params.ip = String(value)
           break
       }
     })

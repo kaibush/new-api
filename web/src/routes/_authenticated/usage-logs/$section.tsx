@@ -45,6 +45,7 @@ const usageLogsSearchSchema = z.object({
   group: z.string().optional().catch(''),
   username: z.string().optional().catch(''),
   userId: z.number().int().positive().optional().catch(undefined),
+  ip: z.string().optional().catch(''),
   requestId: z.string().optional().catch(''),
   upstreamRequestId: z.string().optional().catch(''),
   startTime: z.number().optional(),
@@ -67,7 +68,8 @@ export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
       params.section !== 'common' &&
       (hasTypeSearch ||
         search.userId !== undefined ||
-        search.exactModel !== undefined)
+        search.exactModel !== undefined ||
+        (search.ip != null && search.ip !== ''))
     ) {
       throw redirect({
         to: '/usage-logs/$section',
@@ -77,6 +79,7 @@ export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
           type: undefined,
           userId: undefined,
           exactModel: undefined,
+          ip: undefined,
         },
         replace: true,
       })

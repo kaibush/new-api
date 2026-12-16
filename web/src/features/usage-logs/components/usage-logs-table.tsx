@@ -155,6 +155,11 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
               searchKey: 'username',
               type: 'string' as const,
             },
+            {
+              columnId: 'ip',
+              searchKey: 'ip',
+              type: 'string' as const,
+            },
           ]
         : []),
     ],

@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
@@ -106,7 +107,10 @@ func GetLogByKey(c *gin.Context) {
 }
 
 func logTargetFilter(c *gin.Context) (model.LogTargetFilter, bool) {
-	filter := model.LogTargetFilter{ExactModelName: c.Query("model_name_exact") == "true"}
+	filter := model.LogTargetFilter{
+		ExactModelName: c.Query("model_name_exact") == "true",
+		Ip:             strings.TrimSpace(c.Query("ip")),
+	}
 	if raw := c.Query("user_id"); raw != "" {
 		userID, err := strconv.Atoi(raw)
 		if err != nil || userID <= 0 {

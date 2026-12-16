@@ -114,9 +114,20 @@ func assignDisplayLogIds(logs []*Log, startIdx int) {
 	}
 }
 
-func formatUserLogs(logs []*Log, startIdx int) {
+func userRecordIpLogEnabled(userId int) bool {
+	if userId <= 0 || DB == nil {
+		return false
+	}
+	settingMap, err := GetUserSetting(userId, false)
+	return err == nil && settingMap.RecordIpLog
+}
+
+func formatUserLogs(logs []*Log, startIdx int, showRequestIp bool) {
 	for i := range logs {
 		logs[i].ChannelName = ""
+		if !showRequestIp && (logs[i].Type == LogTypeConsume || logs[i].Type == LogTypeError) {
+			logs[i].Ip = ""
+		}
 		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityUser)
 	}
 	assignDisplayLogIds(logs, startIdx)
@@ -144,7 +155,8 @@ func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 		order = clickHouseLogOrder("")
 	}
 	err = LOG_DB.Model(&Log{}).Where("token_id = ?", tokenId).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
-	formatUserLogs(logs, 0)
+	showRequestIp := len(logs) > 0 && userRecordIpLogEnabled(logs[0].UserId)
+	formatUserLogs(logs, 0, showRequestIp)
 	return logs, err
 }
 
@@ -284,12 +296,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
 	otherStr := other.JSONString()
 	// 判断是否需要记录 IP
-	needRecordIp := false
-	if settingMap, err := GetUserSetting(userId, false); err == nil {
-		if settingMap.RecordIpLog {
-			needRecordIp = true
-		}
-	}
+	needRecordIp := common.LogRequestIpEnabled || userRecordIpLogEnabled(userId)
 	log := &Log{
 		UserId:           userId,
 		Username:         username,
@@ -307,7 +314,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 		IsStream:         isStream,
 		Group:            group,
 		Ip: func() string {
-			if needRecordIp {
+			if needRecordIp && c != nil {
 				return c.ClientIP()
 			}
 			return ""
@@ -371,12 +378,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
 	otherStr := params.Other.JSONString()
 	// 判断是否需要记录 IP
-	needRecordIp := false
-	if settingMap, err := GetUserSetting(userId, false); err == nil {
-		if settingMap.RecordIpLog {
-			needRecordIp = true
-		}
-	}
+	needRecordIp := common.LogRequestIpEnabled || userRecordIpLogEnabled(userId)
 	log := &Log{
 		UserId:           userId,
 		Username:         username,
@@ -394,7 +396,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		IsStream:         params.IsStream,
 		Group:            params.Group,
 		Ip: func() string {
-			if needRecordIp {
+			if needRecordIp && c != nil {
 				return c.ClientIP()
 			}
 			return ""
@@ -495,11 +497,16 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 type LogTargetFilter struct {
 	UserID         int
 	ExactModelName bool
+	Ip             string
 }
 
 func (filter LogTargetFilter) apply(tx *gorm.DB, modelName string) (*gorm.DB, error) {
 	if filter.UserID > 0 {
 		tx = tx.Where("logs.user_id = ?", filter.UserID)
+	}
+	var err error
+	if tx, err = applyExplicitLogTextFilter(tx, "logs.ip", filter.Ip); err != nil {
+		return nil, err
 	}
 	if filter.ExactModelName && modelName != "" {
 		if common.UsingLogDatabase(common.DatabaseTypeMySQL) {
@@ -650,7 +657,7 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 		return nil, 0, errors.New("查询日志失败")
 	}
 
-	formatUserLogs(logs, startIdx)
+	formatUserLogs(logs, startIdx, userRecordIpLogEnabled(userId))
 	return logs, total, err
 }
 

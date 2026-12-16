@@ -61,12 +61,12 @@ func TestLogStatsDatabaseMatrix(t *testing.T) {
 			t.Logf("database version: %s", version)
 
 			now := time.Now().Unix()
-			base := Log{Type: LogTypeConsume, CreatedAt: now - 3600, Username: "alice", TokenName: "key-a", ModelName: "gpt-test", ChannelId: 7, Group: "default", PromptTokens: 2000000000, CompletionTokens: 100, Quota: 20, RequestId: "request-a", UpstreamRequestId: "upstream-a"}
+			base := Log{Type: LogTypeConsume, CreatedAt: now - 3600, Username: "alice", TokenName: "key-a", ModelName: "gpt-test", ChannelId: 7, Group: "default", Ip: "203.0.113.10", PromptTokens: 2000000000, CompletionTokens: 100, Quota: 20, RequestId: "request-a", UpstreamRequestId: "upstream-a"}
 			second := base
-			second.CreatedAt, second.RequestId, second.UpstreamRequestId = now-3500, "request-b", "upstream-b"
+			second.CreatedAt, second.Ip, second.RequestId, second.UpstreamRequestId = now-3500, "203.0.113.20", "request-b", "upstream-b"
 			require.NoError(t, db.Create(&[]Log{base, second}).Error)
 			// Each distractor differs in one filter, so a missing predicate changes the totals.
-			for _, field := range []string{"username", "token", "model", "channel", "group", "before", "recent", "refund"} {
+			for _, field := range []string{"username", "token", "model", "channel", "group", "ip", "before", "recent", "refund"} {
 				row := base
 				row.PromptTokens, row.CompletionTokens, row.Quota = 10, 5, 1
 				switch field {
@@ -80,6 +80,8 @@ func TestLogStatsDatabaseMatrix(t *testing.T) {
 					row.ChannelId = 8
 				case "group":
 					row.Group = "other"
+				case "ip":
+					row.Ip = "198.51.100.99"
 				case "before":
 					row.CreatedAt = now - 7200
 				case "recent":
@@ -93,18 +95,20 @@ func TestLogStatsDatabaseMatrix(t *testing.T) {
 				name                       string
 				logType                    int
 				model, request, upstream   string
+				ip                         string
 				wantPrompt, wantCompletion int64
 				wantQuota                  int
 			}{
-				{"all matching consumption", LogTypeUnknown, "gpt-test", "", "", 4000000000, 200, 40},
-				{"explicit consumption with wildcard", LogTypeConsume, "gpt-%", "", "", 4000000000, 200, 40},
-				{"request id", LogTypeConsume, "gpt-test", "request-a", "", 2000000000, 100, 20},
-				{"upstream request id", LogTypeConsume, "gpt-test", "", "upstream-b", 2000000000, 100, 20},
-				{"no matching records", LogTypeConsume, "missing", "", "", 0, 0, 0},
-				{"non consumption filter", LogTypeRefund, "gpt-test", "", "", 0, 0, 0},
+				{"all matching consumption", LogTypeUnknown, "gpt-test", "", "", "203.0.113.%", 4000000000, 200, 40},
+				{"explicit consumption with wildcard", LogTypeConsume, "gpt-%", "", "", "203.0.113.%", 4000000000, 200, 40},
+				{"exact ip", LogTypeConsume, "gpt-test", "", "", "203.0.113.10", 2000000000, 100, 20},
+				{"request id", LogTypeConsume, "gpt-test", "request-a", "", "203.0.113.%", 2000000000, 100, 20},
+				{"upstream request id", LogTypeConsume, "gpt-test", "", "upstream-b", "203.0.113.%", 2000000000, 100, 20},
+				{"no matching records", LogTypeConsume, "missing", "", "", "", 0, 0, 0},
+				{"non consumption filter", LogTypeRefund, "gpt-test", "", "", "", 0, 0, 0},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					stat, err := SumUsedQuota(tc.logType, now-3600, now-3500, tc.model, "alice", "key-a", 7, "default", tc.request, tc.upstream, LogTargetFilter{})
+					stat, err := SumUsedQuota(tc.logType, now-3600, now-3500, tc.model, "alice", "key-a", 7, "default", tc.request, tc.upstream, LogTargetFilter{Ip: tc.ip})
 					require.NoError(t, err)
 					assert.Equal(t, tc.wantQuota, stat.Quota)
 					assert.Equal(t, tc.wantPrompt, stat.PromptTokens)

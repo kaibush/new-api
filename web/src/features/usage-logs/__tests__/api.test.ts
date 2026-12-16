@@ -63,6 +63,24 @@ test('keeps portrait log drilldown exact and forwards user IDs only in the admin
   })
   expect(manualModel.model_name).toBe('%internal%')
   expect(manualModel).not.toHaveProperty('model_name_exact')
+
+  expect(
+    buildApiParams({
+      page: 1,
+      pageSize: 20,
+      searchParams: { ip: '203.0.113.10' },
+      isAdmin: true,
+    })
+  ).toMatchObject({ ip: '203.0.113.10' })
+  expect(
+    buildApiParams({
+      page: 1,
+      pageSize: 20,
+      searchParams: { ip: '203.0.113.10' },
+      columnFilters: [{ id: 'ip', value: '203.0.113.20' }],
+      isAdmin: false,
+    })
+  ).not.toHaveProperty('ip')
 })
 
 describe('usage logs API endpoint paths', () => {

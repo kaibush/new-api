@@ -85,12 +85,14 @@ import type { LogCleanupTask } from '../types'
 
 const logSettingsSchema = z.object({
   LogConsumeEnabled: z.boolean(),
+  LogRequestIpEnabled: z.boolean(),
 })
 
 type LogSettingsFormValues = z.infer<typeof logSettingsSchema>
 
 type LogSettingsSectionProps = {
   defaultEnabled: boolean
+  defaultRecordIpEnabled: boolean
 }
 
 type ServerLogInfo = {
@@ -144,15 +146,14 @@ function isActiveLogCleanupTask(task: LogCleanupTask | null) {
   return task?.status === 'pending' || task?.status === 'running'
 }
 
-export function LogSettingsSection({
-  defaultEnabled,
-}: LogSettingsSectionProps) {
+export function LogSettingsSection(props: LogSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const form = useForm<LogSettingsFormValues>({
     resolver: zodResolver(logSettingsSchema),
     defaultValues: {
-      LogConsumeEnabled: defaultEnabled,
+      LogConsumeEnabled: props.defaultEnabled,
+      LogRequestIpEnabled: props.defaultRecordIpEnabled,
     },
   })
 
@@ -180,8 +181,11 @@ export function LogSettingsSection({
   }, [])
 
   useEffect(() => {
-    form.reset({ LogConsumeEnabled: defaultEnabled })
-  }, [defaultEnabled, form])
+    form.reset({
+      LogConsumeEnabled: props.defaultEnabled,
+      LogRequestIpEnabled: props.defaultRecordIpEnabled,
+    })
+  }, [props.defaultEnabled, props.defaultRecordIpEnabled, form])
 
   useEffect(() => {
     fetchServerLogInfo()
@@ -263,11 +267,25 @@ export function LogSettingsSection({
   }, [logCleanupActive, logCleanupTaskId, t])
 
   const onSubmit = async (values: LogSettingsFormValues) => {
-    if (values.LogConsumeEnabled === defaultEnabled) return
-    await updateOption.mutateAsync({
-      key: 'LogConsumeEnabled',
-      value: values.LogConsumeEnabled,
-    })
+    const updates: Array<{
+      key: 'LogConsumeEnabled' | 'LogRequestIpEnabled'
+      value: boolean
+    }> = []
+    if (values.LogConsumeEnabled !== props.defaultEnabled) {
+      updates.push({
+        key: 'LogConsumeEnabled',
+        value: values.LogConsumeEnabled,
+      })
+    }
+    if (values.LogRequestIpEnabled !== props.defaultRecordIpEnabled) {
+      updates.push({
+        key: 'LogRequestIpEnabled',
+        value: values.LogRequestIpEnabled,
+      })
+    }
+    for (const item of updates) {
+      await updateOption.mutateAsync(item)
+    }
   }
 
   const handleRequestCleanLogs = () => {
@@ -359,6 +377,30 @@ export function LogSettingsSection({
                   <FormDescription>
                     {t(
                       'Track per-request consumption to power usage analytics. Keeping this on increases database writes.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+                <FormMessage />
+              </SettingsSwitchItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='LogRequestIpEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Record request IP address')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Record caller IP addresses for all usage and error logs so administrators can inspect and filter them. Regular users only see their own request IP if they enable IP logging in Security & Access.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>

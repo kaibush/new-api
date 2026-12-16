@@ -601,6 +601,46 @@ export function useCommonLogsColumns(
               </button>
             )
           },
+        },
+        {
+          id: 'ip',
+          accessorKey: 'ip',
+          header: t('IP Address'),
+          cell: function IpCell({ row }) {
+            const { sensitiveVisible } = useUsageLogsContext()
+            const ip = row.original.ip
+            if (!ip) {
+              return <span className='text-muted-foreground/40'>—</span>
+            }
+
+            const displayIp = sensitiveVisible ? ip : '••••'
+
+            return (
+              <TooltipProvider delay={300}>
+                <Tooltip>
+                  <TooltipTrigger render={<div className='max-w-[160px]' />}>
+                    <StatusBadge
+                      label={displayIp}
+                      copyText={sensitiveVisible ? ip : undefined}
+                      copyable={sensitiveVisible}
+                      size='sm'
+                      showDot={false}
+                      className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full overflow-hidden rounded-md border px-2 py-0.5 font-mono tabular-nums'
+                    />
+                  </TooltipTrigger>
+                  {sensitiveVisible && ip.length > 15 && (
+                    <TooltipContent
+                      side='top'
+                      className='max-w-xs font-mono break-all'
+                    >
+                      {ip}
+                    </TooltipContent>
+                  )}
+                </Tooltip>
+              </TooltipProvider>
+            )
+          },
+          size: 140,
         }
       )
     }

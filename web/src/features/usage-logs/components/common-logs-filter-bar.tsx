@@ -94,6 +94,7 @@ function buildSearchSourceKey(values: {
   group?: unknown
   username?: unknown
   userId?: unknown
+  ip?: unknown
   requestId?: unknown
   upstreamRequestId?: unknown
   type?: unknown
@@ -108,6 +109,7 @@ function buildSearchSourceKey(values: {
     values.group,
     values.username,
     values.userId,
+    values.ip,
     values.requestId,
     values.upstreamRequestId,
     Array.isArray(values.type) ? values.type.join(',') : values.type,
@@ -162,6 +164,7 @@ export function CommonLogsFilterBar<TData>(
       group: searchParams.group,
       username: searchParams.username,
       userId: isAdmin ? searchParams.userId : undefined,
+      ip: isAdmin ? searchParams.ip : undefined,
       requestId: searchParams.requestId,
       upstreamRequestId: searchParams.upstreamRequestId,
       type: searchParams.type,
@@ -178,6 +181,7 @@ export function CommonLogsFilterBar<TData>(
       group: searchParams.group || undefined,
       username: searchParams.username || undefined,
       userId: sourceValues.userId,
+      ip: isAdmin ? searchParams.ip || undefined : undefined,
       requestId: searchParams.requestId || undefined,
       upstreamRequestId: searchParams.upstreamRequestId || undefined,
     }
@@ -197,6 +201,7 @@ export function CommonLogsFilterBar<TData>(
     searchParams.group,
     searchParams.username,
     searchParams.userId,
+    searchParams.ip,
     searchParams.requestId,
     searchParams.upstreamRequestId,
     searchParams.type,
@@ -279,8 +284,7 @@ export function CommonLogsFilterBar<TData>(
 
   const hasExpandedFilters =
     !!filters.token ||
-    !!filters.username ||
-    !!filters.channel ||
+    (isAdmin && (!!filters.username || !!filters.channel || !!filters.ip)) ||
     !!filters.requestId ||
     !!filters.upstreamRequestId
 
@@ -296,6 +300,7 @@ export function CommonLogsFilterBar<TData>(
     filters.token,
     isAdmin ? filters.username : undefined,
     isAdmin ? filters.channel : undefined,
+    isAdmin ? filters.ip : undefined,
     filters.requestId,
     filters.upstreamRequestId,
   ].filter(Boolean).length
@@ -493,6 +498,17 @@ export function CommonLogsFilterBar<TData>(
             placeholder={t('Channel ID')}
             value={filters.channel || ''}
             onChange={(e) => handleChange('channel', e.target.value)}
+            onKeyDown={handleKeyDown}
+          />
+        </LogsFilterField>
+      )}
+      {isAdmin && (
+        <LogsFilterField>
+          <LogsFilterInput
+            placeholder={t('IP Address')}
+            className={sensitiveInputClass}
+            value={filters.ip || ''}
+            onChange={(e) => handleChange('ip', e.target.value)}
             onKeyDown={handleKeyDown}
           />
         </LogsFilterField>
