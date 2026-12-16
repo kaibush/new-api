@@ -410,6 +410,112 @@ export function UsersMutateDrawer({
                 />
               </SideDrawerSection>
 
+              {/* Concurrency Limit */}
+              <SideDrawerSection>
+                <h3 className='text-sm font-medium'>
+                  {t('Concurrency Limit')}
+                </h3>
+                <FormField
+                  control={form.control}
+                  name='max_concurrency'
+                  render={({ field }) => {
+                    const numericValue = field.value ?? 0
+                    let mode: 'inherit' | 'unlimited' | 'custom' = 'inherit'
+                    if (numericValue === -1) {
+                      mode = 'unlimited'
+                    } else if (numericValue > 0) {
+                      mode = 'custom'
+                    }
+                    const modeItems = [
+                      {
+                        value: 'inherit',
+                        label: t('Inherit global/group default'),
+                      },
+                      {
+                        value: 'custom',
+                        label: t('Custom limit'),
+                      },
+                      {
+                        value: 'unlimited',
+                        label: t('Unlimited'),
+                      },
+                    ]
+                    return (
+                      <FormItem>
+                        <FormLabel>{t('Max concurrent requests')}</FormLabel>
+                        <div className='flex flex-col gap-2 sm:flex-row'>
+                          <Select
+                            items={modeItems}
+                            value={mode}
+                            onValueChange={(nextMode) => {
+                              if (nextMode === 'inherit') {
+                                field.onChange(0)
+                              } else if (nextMode === 'unlimited') {
+                                field.onChange(-1)
+                              } else if (nextMode === 'custom') {
+                                field.onChange(
+                                  numericValue > 0 ? numericValue : 5
+                                )
+                              }
+                            }}
+                          >
+                            <FormControl>
+                              <SelectTrigger className='w-full sm:flex-1'>
+                                <SelectValue
+                                  placeholder={t('Select concurrency policy')}
+                                />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent alignItemWithTrigger={false}>
+                              <SelectGroup>
+                                {modeItems.map((item) => (
+                                  <SelectItem
+                                    key={item.value}
+                                    value={item.value}
+                                  >
+                                    {item.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
+                          {mode === 'custom' && (
+                            <FormControl>
+                              <Input
+                                type='number'
+                                min={1}
+                                max={100000}
+                                step={1}
+                                value={numericValue}
+                                onChange={(e) => {
+                                  const parsed = Number.parseInt(
+                                    e.target.value,
+                                    10
+                                  )
+                                  field.onChange(
+                                    Number.isNaN(parsed)
+                                      ? 1
+                                      : Math.min(100000, Math.max(1, parsed))
+                                  )
+                                }}
+                                className='w-full sm:w-32'
+                                placeholder='5'
+                              />
+                            </FormControl>
+                          )}
+                        </div>
+                        <FormDescription>
+                          {t(
+                            'Independent simultaneous request limit for this user. Overrides global and group defaults when set to Custom or Unlimited.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )
+                  }}
+                />
+              </SideDrawerSection>
+
               {/* Group & Quota Settings (Update only) */}
               {isUpdate && (
                 <SideDrawerSection>

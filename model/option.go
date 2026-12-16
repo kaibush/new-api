@@ -154,6 +154,9 @@ func InitOptionMap() {
 	common.OptionMap["ModelRequestRateLimitDurationMinutes"] = strconv.Itoa(setting.ModelRequestRateLimitDurationMinutes)
 	common.OptionMap["ModelRequestRateLimitSuccessCount"] = strconv.Itoa(setting.ModelRequestRateLimitSuccessCount)
 	common.OptionMap["ModelRequestRateLimitGroup"] = setting.ModelRequestRateLimitGroup2JSONString()
+	common.OptionMap["UserConcurrencyDefaultLimit"] = strconv.Itoa(setting.GetUserConcurrencyDefaultLimit())
+	common.OptionMap["UserConcurrencyWaitSeconds"] = strconv.Itoa(setting.GetUserConcurrencyWaitSeconds())
+	common.OptionMap["UserConcurrencyGroupLimit"] = setting.UserConcurrencyGroupLimit2JSONString()
 	common.OptionMap["ModelRatio"] = ratio_setting.ModelRatio2JSONString()
 	common.OptionMap["ModelPrice"] = ratio_setting.ModelPrice2JSONString()
 	common.OptionMap["CacheRatio"] = ratio_setting.CacheRatio2JSONString()
@@ -182,6 +185,7 @@ func InitOptionMap() {
 	common.OptionMap["DemoSiteEnabled"] = strconv.FormatBool(operation_setting.DemoSiteEnabled)
 	common.OptionMap["SelfUseModeEnabled"] = strconv.FormatBool(operation_setting.SelfUseModeEnabled)
 	common.OptionMap["ModelRequestRateLimitEnabled"] = strconv.FormatBool(setting.ModelRequestRateLimitEnabled)
+	common.OptionMap["UserConcurrencyLimitEnabled"] = strconv.FormatBool(setting.IsUserConcurrencyLimitEnabled())
 	common.OptionMap["AutomaticDisableKeywords"] = operation_setting.AutomaticDisableKeywordsToString()
 	common.OptionMap["AutomaticDisableStatusCodes"] = operation_setting.AutomaticDisableStatusCodesToString()
 	common.OptionMap["AutomaticRetryStatusCodes"] = operation_setting.AutomaticRetryStatusCodesToString()
@@ -507,6 +511,8 @@ func updateOptionMap(key string, value string) (err error) {
 
 		case "ModelRequestRateLimitEnabled":
 			setting.ModelRequestRateLimitEnabled = boolValue
+		case "UserConcurrencyLimitEnabled":
+			setting.SetUserConcurrencyLimitEnabled(boolValue)
 
 		case "SMTPSSLEnabled":
 			common.SMTPSSLEnabled = boolValue
@@ -683,6 +689,20 @@ func updateOptionMap(key string, value string) (err error) {
 		setting.ModelRequestRateLimitSuccessCount, _ = strconv.Atoi(value)
 	case "ModelRequestRateLimitGroup":
 		err = setting.UpdateModelRequestRateLimitGroupByJSONString(value)
+	case "UserConcurrencyDefaultLimit":
+		if parsed, parseErr := setting.ValidateUserConcurrencyDefaultLimit(value); parseErr != nil {
+			err = parseErr
+		} else {
+			setting.SetUserConcurrencyDefaultLimit(parsed)
+		}
+	case "UserConcurrencyWaitSeconds":
+		if parsed, parseErr := setting.ValidateUserConcurrencyWaitSeconds(value); parseErr != nil {
+			err = parseErr
+		} else {
+			setting.SetUserConcurrencyWaitSeconds(parsed)
+		}
+	case "UserConcurrencyGroupLimit":
+		err = setting.UpdateUserConcurrencyGroupLimitByJSONString(value)
 	case "RetryTimes":
 		common.RetryTimes, _ = strconv.Atoi(value)
 	case "DataExportInterval":

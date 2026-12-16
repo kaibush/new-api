@@ -361,6 +361,11 @@ func GetAllUsers(c *gin.Context) {
 		return
 	}
 
+	for _, user := range users {
+		user.ActiveConcurrency = middleware.GetActiveUserConcurrency(user.Id)
+		user.EffectiveConcurrency = setting.ResolveUserConcurrencyLimit(user.MaxConcurrency, user.Group)
+	}
+
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(users)
 
@@ -391,6 +396,11 @@ func SearchUsers(c *gin.Context) {
 		return
 	}
 
+	for _, user := range users {
+		user.ActiveConcurrency = middleware.GetActiveUserConcurrency(user.Id)
+		user.EffectiveConcurrency = setting.ResolveUserConcurrencyLimit(user.MaxConcurrency, user.Group)
+	}
+
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(users)
 	common.ApiSuccess(c, pageInfo)
@@ -418,6 +428,8 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	user.ActiveConcurrency = middleware.GetActiveUserConcurrency(user.Id)
+	user.EffectiveConcurrency = setting.ResolveUserConcurrencyLimit(user.MaxConcurrency, user.Group)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -614,6 +626,10 @@ func UpdateUser(c *gin.Context) {
 		return
 	}
 	if err := common.Validate.StructExcept(&updatedUser, "Password"); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
+		return
+	}
+	if err := setting.ValidateUserConcurrencyLimit(updatedUser.MaxConcurrency); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
 		return
 	}
@@ -960,6 +976,10 @@ func CreateUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
 		return
 	}
+	if err := setting.ValidateUserConcurrencyLimit(user.MaxConcurrency); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
+		return
+	}
 	if !common.IsValidateRole(user.Role) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
@@ -983,10 +1003,11 @@ func CreateUser(c *gin.Context) {
 	}
 	// Even for admin users, we cannot fully trust them!
 	cleanUser := model.User{
-		Username:    user.Username,
-		Password:    user.Password,
-		DisplayName: user.DisplayName,
-		Role:        user.Role, // 保持管理员设置的角色
+		Username:       user.Username,
+		Password:       user.Password,
+		DisplayName:    user.DisplayName,
+		Role:           user.Role, // 保持管理员设置的角色
+		MaxConcurrency: user.MaxConcurrency,
 	}
 	authzTouched := false
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {

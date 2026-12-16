@@ -217,6 +217,68 @@ export function useUsersColumns(): ColumnDef<User>[] {
         meta: { mobileOrder: 30 },
       },
       {
+        accessorKey: 'max_concurrency',
+        header: t('Concurrency'),
+        cell: ({ row }) => {
+          const user = row.original
+          const configured = user.max_concurrency ?? 0
+          const active = user.active_concurrency ?? 0
+          const effective = user.effective_concurrency ?? 0
+
+          let label: string
+          let variant: 'info' | 'warning' | 'neutral' = 'neutral'
+          let tooltipText: string
+
+          if (configured === -1) {
+            variant = 'info'
+            label =
+              active > 0 ? `${active} / ${t('Unlimited')}` : t('Unlimited')
+            tooltipText = t('Custom override: unlimited concurrency')
+          } else if (configured > 0) {
+            variant = 'warning'
+            label =
+              active > 0 ? `${active} / ${configured}` : String(configured)
+            tooltipText = t('Custom user concurrency limit: {{limit}}', {
+              limit: configured,
+            })
+          } else if (effective > 0) {
+            variant = 'neutral'
+            label =
+              active > 0
+                ? `${active} / ${effective}`
+                : t('Inherit ({{limit}})', { limit: effective })
+            tooltipText = t('Inherited effective limit: {{limit}}', {
+              limit: effective,
+            })
+          } else {
+            variant = 'neutral'
+            label = t('Inherit')
+            tooltipText = t('Inherits global/group default concurrency limit')
+          }
+
+          return (
+            <BadgeCell>
+              <Tooltip>
+                <TooltipTrigger render={<div className='cursor-help' />}>
+                  <StatusBadge
+                    label={label}
+                    variant={variant}
+                    copyable={false}
+                    className='font-normal'
+                  />
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p className='text-xs'>{tooltipText}</p>
+                </TooltipContent>
+              </Tooltip>
+            </BadgeCell>
+          )
+        },
+        enableSorting: false,
+        size: 130,
+        meta: { mobileOrder: 35 },
+      },
+      {
         accessorKey: 'role',
         header: t('Role'),
         cell: ({ row }) => {

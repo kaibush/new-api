@@ -2,6 +2,8 @@ package model
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -9,8 +11,11 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -620,6 +625,162 @@ func TestValidateAuthSessionWithTxChecksAccessTokenIdentity(t *testing.T) {
 			}
 			assert.ErrorIs(t, txErr, ErrUserSessionInactive)
 			assert.ErrorIs(t, plainErr, ErrUserSessionInactive)
+		})
+	}
+}
+
+func TestUserMaxConcurrencyEditAndSelfUpdateIsolation(t *testing.T) {
+	setupUserUpdateTestState(t)
+
+	user := User{
+		Username:    "concurrency-user",
+		Password:    "password-hash",
+		DisplayName: "before",
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		AuthVersion: 1,
+		AffCode:     "conc-aff",
+	}
+	require.NoError(t, DB.Create(&user).Error)
+	assert.Equal(t, 0, user.MaxConcurrency)
+
+	// Admin Edit updates max_concurrency (custom > 0, unlimited -1, back to inherit 0).
+	for _, target := range []int{8, -1, 0, 5} {
+		edited := User{
+			Id:             user.Id,
+			Username:       user.Username,
+			DisplayName:    "admin-edited",
+			Group:          "default",
+			MaxConcurrency: target,
+		}
+		require.NoError(t, edited.Edit(false))
+		got, err := GetUserById(user.Id, false)
+		require.NoError(t, err)
+		assert.Equal(t, target, got.MaxConcurrency)
+		assert.Equal(t, target, got.ToBaseUser().MaxConcurrency)
+	}
+
+	// Self-update path (Update) must never reset or overwrite max_concurrency.
+	selfUpdate := User{
+		Id:             user.Id,
+		Username:       user.Username,
+		DisplayName:    "self-edited",
+		MaxConcurrency: -1,
+	}
+	require.NoError(t, selfUpdate.Update(false))
+	got, err := GetUserById(user.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, "self-edited", got.DisplayName)
+	assert.Equal(t, 5, got.MaxConcurrency)
+}
+
+func TestUserMaxConcurrencyCrossDatabaseMigration(t *testing.T) {
+	type legacyUser struct {
+		Id          int            `gorm:"primaryKey"`
+		Username    string         `gorm:"unique;index"`
+		Password    string         `gorm:"not null"`
+		DisplayName string         `gorm:"index"`
+		Role        int            `gorm:"type:int;default:1"`
+		Status      int            `gorm:"type:int;default:1"`
+		Group       string         `gorm:"type:varchar(64);default:'default'"`
+		AffCode     string         `gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
+		AuthVersion int64          `gorm:"type:bigint;not null;default:1;column:auth_version"`
+		DeletedAt   gorm.DeletedAt `gorm:"index"`
+	}
+
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(filepath.Join(t.TempDir(), "user_concurrency.db"))
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN is not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN is not configured")
+				}
+				driver = postgres.New(postgres.Config{
+					DSN:                  dsn,
+					PreferSimpleProtocol: true,
+				})
+			}
+
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+
+			var version string
+			if dialect == "sqlite" {
+				require.NoError(t, db.Raw("select sqlite_version()").Scan(&version).Error)
+			} else {
+				require.NoError(t, db.Raw("select version()").Scan(&version).Error)
+			}
+			t.Logf("%s version: %s", dialect, version)
+
+			// 1. Fresh migration (run twice for idempotency)
+			require.NoError(t, db.Migrator().DropTable(&User{}))
+			t.Cleanup(func() { _ = db.Migrator().DropTable(&User{}) })
+			require.NoError(t, db.AutoMigrate(&User{}))
+			require.NoError(t, db.AutoMigrate(&User{}))
+			assert.True(t, db.Migrator().HasColumn(&User{}, "max_concurrency"))
+
+			fresh := User{
+				Username:       "fresh-user",
+				Password:       "hash",
+				DisplayName:    "Fresh",
+				Group:          "default",
+				AffCode:        "fresh1",
+				MaxConcurrency: 12,
+			}
+			require.NoError(t, db.Create(&fresh).Error)
+			var loadedFresh User
+			require.NoError(t, db.First(&loadedFresh, fresh.Id).Error)
+			assert.Equal(t, 12, loadedFresh.MaxConcurrency)
+
+			// 2. Upgrade from legacy users table without max_concurrency column
+			require.NoError(t, db.Migrator().DropTable(&User{}))
+			require.NoError(t, db.Table("users").AutoMigrate(&legacyUser{}))
+			assert.False(t, db.Migrator().HasColumn(&User{}, "max_concurrency"))
+
+			existing := legacyUser{
+				Username:    "legacy-user",
+				Password:    "hash",
+				DisplayName: "Legacy",
+				Group:       "default",
+				AffCode:     "legacy1",
+				AuthVersion: 1,
+			}
+			require.NoError(t, db.Table("users").Create(&existing).Error)
+
+			require.NoError(t, db.AutoMigrate(&User{}))
+			require.NoError(t, db.AutoMigrate(&User{}))
+			assert.True(t, db.Migrator().HasColumn(&User{}, "max_concurrency"))
+
+			var upgraded User
+			require.NoError(t, db.First(&upgraded, existing.Id).Error)
+			assert.Equal(t, 0, upgraded.MaxConcurrency)
+
+			for _, target := range []int{6, -1, 0} {
+				edit := User{
+					Id:             upgraded.Id,
+					Username:       upgraded.Username,
+					DisplayName:    upgraded.DisplayName,
+					Group:          upgraded.Group,
+					MaxConcurrency: target,
+				}
+				require.NoError(t, edit.EditWithTx(db, false))
+				var reloaded User
+				require.NoError(t, db.First(&reloaded, upgraded.Id).Error)
+				assert.Equal(t, target, reloaded.MaxConcurrency)
+			}
 		})
 	}
 }

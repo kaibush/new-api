@@ -66,6 +66,28 @@ const isValidJSON = (value: string | undefined) => {
   }
 }
 
+const isValidConcurrencyGroupJSON = (value: string | undefined) => {
+  if (!value || value.trim() === '') return true
+  try {
+    const parsed = JSON.parse(value)
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return false
+    }
+    for (const [group, val] of Object.entries(parsed)) {
+      if (group.trim() === '') return false
+      if (typeof val !== 'number' || !Number.isInteger(val)) return false
+      if (val < -1 || val > 100000) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 const createRateLimitSchema = (t: (key: string) => string) =>
   z.object({
     ModelRequestRateLimitEnabled: z.boolean(),
@@ -77,6 +99,17 @@ const createRateLimitSchema = (t: (key: string) => string) =>
       .optional()
       .refine(isValidJSON, {
         message: t('Invalid JSON format or values out of allowed range'),
+      }),
+    UserConcurrencyLimitEnabled: z.boolean(),
+    UserConcurrencyDefaultLimit: z.number().int().min(0).max(100000),
+    UserConcurrencyWaitSeconds: z.number().int().min(0).max(60),
+    UserConcurrencyGroupLimit: z
+      .string()
+      .optional()
+      .refine(isValidConcurrencyGroupJSON, {
+        message: t(
+          'Invalid JSON format or concurrency values out of allowed range (-1 to 100,000)'
+        ),
       }),
   })
 
@@ -317,6 +350,149 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
               </FormItem>
             )}
           />
+
+          <div className='border-border/60 mt-2 space-y-4 border-t pt-6'>
+            <div className='space-y-1'>
+              <h3 className='text-sm font-medium'>
+                {t('Per-User Concurrency Limits')}
+              </h3>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Limit simultaneous in-flight model requests for each user independently in memory without Redis. Each user inherits the default limit unless overridden by group or user settings.'
+                )}
+              </p>
+            </div>
+
+            <FormField
+              control={form.control}
+              name='UserConcurrencyLimitEnabled'
+              render={({ field }) => (
+                <SettingsSwitchItem>
+                  <SettingsSwitchContent>
+                    <FormLabel>
+                      {t('Enable per-user concurrency limit')}
+                    </FormLabel>
+                    <FormDescription>
+                      {t(
+                        'Enforce maximum concurrent requests per user independently (e.g., setting 5 gives each user 5 concurrent slots).'
+                      )}
+                    </FormDescription>
+                  </SettingsSwitchContent>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                </SettingsSwitchItem>
+              )}
+            />
+
+            <div className='grid gap-4 md:grid-cols-2'>
+              <FormField
+                control={form.control}
+                name='UserConcurrencyDefaultLimit'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Default max concurrency per user')}
+                    </FormLabel>
+                    <FormControl>
+                      <div className='flex items-center gap-2'>
+                        <Input
+                          type='number'
+                          min={0}
+                          max={100000}
+                          step={1}
+                          {...field}
+                          onChange={(e) => {
+                            const parsed = Number.parseInt(e.target.value, 10)
+                            field.onChange(
+                              Number.isNaN(parsed) ? 0 : Math.max(0, parsed)
+                            )
+                          }}
+                        />
+                        <span className='text-muted-foreground text-sm whitespace-nowrap'>
+                          {t('concurrent')}
+                        </span>
+                      </div>
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Each user inherits this limit independently (0 = unlimited). Individual users can be customized in User Management.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='UserConcurrencyWaitSeconds'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Concurrency queue wait timeout')}</FormLabel>
+                    <FormControl>
+                      <div className='flex items-center gap-2'>
+                        <Input
+                          type='number'
+                          min={0}
+                          max={60}
+                          step={1}
+                          {...field}
+                          onChange={(e) => {
+                            const parsed = Number.parseInt(e.target.value, 10)
+                            field.onChange(
+                              Number.isNaN(parsed) ? 0 : Math.max(0, parsed)
+                            )
+                          }}
+                        />
+                        <span className='text-muted-foreground text-sm whitespace-nowrap'>
+                          {t('seconds')}
+                        </span>
+                      </div>
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Max seconds to wait for a free slot when full before returning 429 (0 = reject immediately).'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            <FormField
+              control={form.control}
+              name='UserConcurrencyGroupLimit'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Group default concurrency limits')}</FormLabel>
+                  <FormControl>
+                    <JsonCodeEditor
+                      value={field.value || ''}
+                      onChange={field.onChange}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      textareaRef={field.ref}
+                      placeholder={`{\n  "default": 5,\n  "vip": 20\n}`}
+                      aria-invalid={Boolean(
+                        form.formState.errors.UserConcurrencyGroupLimit
+                      )}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Optional per-group defaults in JSON: {"group": limit}. Use 0 to inherit global default, -1 for unlimited, or a positive integer per user. User-level overrides always take priority.'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
         </SettingsForm>
       </Form>
     </SettingsSection>
