@@ -331,6 +331,10 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			var channel *appmodel.Channel
 			channel, apiErr = selectResponsesWSChannel(c, modelName, retry)
 			if apiErr != nil {
+				if channel == nil && info != nil && info.LastError != nil && c.Request.Context().Err() == nil &&
+					apiErr.GetErrorCode() == types.ErrorCodeModelNotFound {
+					return info.LastError
+				}
 				return apiErr
 			}
 			service.AppendUsedChannel(c, channel.Id)
@@ -1139,7 +1143,7 @@ func selectResponsesWSChannel(c *gin.Context, modelName string, retryParam *serv
 		return nil, types.NewErrorWithStatusCode(errors.New(message), code, selectErr.StatusCode, types.ErrOptionWithSkipRetry())
 	}
 	if err := middleware.SetupContextForSelectedChannel(c, channel, modelName); err != nil {
-		return nil, err
+		return channel, err
 	}
 	return channel, nil
 }

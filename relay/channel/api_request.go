@@ -542,6 +542,9 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 		if resp != nil {
 			statusCode = resp.StatusCode
 			if resp.Body != nil {
+				if resp.StatusCode != http.StatusSwitchingProtocols {
+					return nil, service.RelayErrorHandler(c.Request.Context(), resp, false)
+				}
 				_ = resp.Body.Close()
 			}
 		}
